@@ -239,6 +239,25 @@ body.in-tool .card .toolx{display:block}
 #tool-thumb label.thl input,#tool-thumb label.thl select{width:100%}
 #tool-thumb input[type=range]{accent-color:var(--acc)}
 #tool-thumb input[type=color]{width:52px;height:30px;padding:2px;background:var(--panel2);border:1px solid var(--line2);border-radius:8px}
+
+/* ===== الترجمة ===== */
+#tool-subs .sbwrap{display:flex;flex-direction:column;gap:10px}
+#tool-subs .sbbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#tool-subs .sbmsg{font-size:12px;color:var(--acc);margin:0;min-height:16px}
+#tool-subs .sbstage{position:relative;background:#0a0f14;border:1px solid var(--line);border-radius:12px;padding:8px;display:flex;justify-content:center}
+#tool-subs .sbov{position:absolute;left:8%;right:8%;bottom:34px;text-align:center;color:#fff;font-size:20px;font-weight:800;text-shadow:0 2px 6px #000,0 0 2px #000;pointer-events:none;display:none;direction:rtl}
+#tool-subs .sblb{font-size:12px;color:var(--dim);display:flex;gap:6px;align-items:center}
+#tool-subs .sblb input{font:inherit;font-size:12px;background:var(--panel2);color:var(--txt);border:1px solid var(--line2);border-radius:6px;padding:3px 6px}
+#tool-subs .sblist{display:flex;flex-direction:column;gap:4px;max-height:340px;overflow:auto}
+#tool-subs .sbrow{display:grid;grid-template-columns:28px 104px 104px 1fr 52px 30px 30px;gap:6px;align-items:center;padding:4px 6px;border:1px solid var(--line);border-radius:8px;background:#12171e}
+#tool-subs .sbrow.on{border-color:var(--acc)}
+#tool-subs .sbn{font-size:11px;color:var(--dim2);text-align:center}
+#tool-subs .sbt{font:inherit;font-size:11.5px;direction:ltr;text-align:center;background:var(--panel2);color:var(--txt);border:1px solid var(--line2);border-radius:6px;padding:3px 4px}
+#tool-subs .sbx{font:inherit;font-size:12.5px;background:var(--panel2);color:var(--txt);border:1px solid var(--line2);border-radius:6px;padding:4px 7px}
+#tool-subs .sbcps{font-size:10.5px;color:var(--dim2);text-align:center}
+#tool-subs .sbcps.hot{color:var(--warn);font-weight:700}
+#tool-subs .sbbtn{font-size:12px;padding:2px 5px;background:transparent;border:1px solid var(--line2);border-radius:6px;color:var(--dim);cursor:pointer}
+#tool-subs .sbempty{font-size:12.5px;color:var(--dim2)}
 </style>
 </head>
 <body>
@@ -3626,6 +3645,205 @@ TOOLS.push({
       throw e;
     }
   }
+});
+
+
+/* ============================== 20) الترجمة ============================== */
+const SUB = (() => {
+  let root = null, vid = null, url = '', cues = [], sel = -1, srtName = 'subtitles';
+  const $ = id => root && root.querySelector('#sb-' + id);
+  const say = t => { const m = $('msg'); if (m) m.textContent = t; };
+  const pad = (n, w) => String(Math.max(0, Math.floor(n))).padStart(w || 2, '0');
+  function tc(t) { const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s2 = Math.floor(t % 60), ms = Math.round((t - Math.floor(t)) * 1000); return pad(h) + ':' + pad(m) + ':' + pad(s2) + ',' + pad(ms, 3); }
+  function pt(x) { const m = String(x).trim().match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})$/); if (!m) { const v = parseTime(x); return isNaN(v) ? NaN : v; } return (+m[1] || 0) * 3600 + (+m[2]) * 60 + (+m[3]) + (+(m[4] + '00').slice(0, 3)) / 1000; }
+  function parseSrt(txt) {
+    const out = [];
+    const blocks = String(txt).replace(/\r/g, '').split(/\n{2,}/);
+    for (const b of blocks) {
+      const lines = b.split('\n').filter(l => l.trim() !== '');
+      if (!lines.length) continue;
+      const ti = lines.findIndex(l => l.indexOf('-->') >= 0);
+      if (ti < 0) continue;
+      const m = lines[ti].split('-->');
+      const a = pt(m[0]), b2 = pt(m[1]);
+      if (isNaN(a) || isNaN(b2)) continue;
+      out.push({ a: a, b: b2, text: lines.slice(ti + 1).join('\n') });
+    }
+    return out.sort((x, y) => x.a - y.a);
+  }
+  function toSrt() { return cues.map((c, i) => (i + 1) + '\n' + tc(c.a) + ' --> ' + tc(c.b) + '\n' + c.text).join('\n\n') + '\n'; }
+  const cps = c => { const d = c.b - c.a; return d > 0 ? (c.text.replace(/\s/g, '').length / d) : 0; };
+  function paintTable() {
+    const box = $('list'); if (!box) return;
+    box.textContent = '';
+    if (!cues.length) { box.appendChild(el('div', 'sbempty', 'مفيش ترجمة لسه — استورد SRT أو اضغط «أضف توقيت».')); return; }
+    cues.forEach((c, i) => {
+      const row = el('div', 'sbrow' + (i === sel ? ' on' : ''));
+      const n = el('span', 'sbn', String(i + 1));
+      const ta = document.createElement('input'); ta.value = tc(c.a); ta.className = 'sbt';
+      const tb = document.createElement('input'); tb.value = tc(c.b); tb.className = 'sbt';
+      const tx = document.createElement('input'); tx.value = c.text.replace(/\n/g, ' '); tx.className = 'sbx';
+      const cw = el('span', 'sbcps' + (cps(c) > 21 ? ' hot' : ''), Math.round(cps(c)) + ' ح/ث');
+      ta.onchange = () => { const v = pt(ta.value); if (!isNaN(v)) { c.a = v; paintTable(); sync(); } else ta.value = tc(c.a); };
+      tb.onchange = () => { const v = pt(tb.value); if (!isNaN(v)) { c.b = v; paintTable(); sync(); } else tb.value = tc(c.b); };
+      tx.oninput = () => { c.text = tx.value; };
+      tx.onfocus = () => { sel = i; seekTo(c.a); };
+      const del = el('button', 'sbbtn', '✕');
+      del.onclick = () => { cues.splice(i, 1); paintTable(); sync(); };
+      const play = el('button', 'sbbtn', '▶');
+      play.onclick = () => { sel = i; seekTo(c.a); };
+      row.appendChild(n); row.appendChild(ta); row.appendChild(tb); row.appendChild(tx); row.appendChild(cw); row.appendChild(play); row.appendChild(del);
+      box.appendChild(row);
+    });
+    const total = $('count'); if (total) total.textContent = cues.length + ' توقيت';
+  }
+  function seekTo(t) { if (vid) { vid.currentTime = Math.max(0, t); vid.play().catch(() => {}); } }
+  function sync() {
+    const ov = $('ov'); if (!ov) return;
+    const t = vid ? vid.currentTime : 0;
+    const c = cues.find(x => t >= x.a && t <= x.b);
+    ov.textContent = c ? c.text : '';
+    ov.style.display = c ? 'block' : 'none';
+  }
+  function addCue() { const t = vid ? vid.currentTime : 0; cues.push({ a: t, b: t + 2, text: 'نص الترجمة' }); cues.sort((x, y) => x.a - y.a); paintTable(); }
+  function offset(d) { cues.forEach(c => { c.a = Math.max(0, c.a + d); c.b = Math.max(0.1, c.b + d); }); paintTable(); say('اتزاحت الترجمة ' + (d > 0 ? '+' : '') + d + ' ث'); }
+  function downloadSrt() {
+    const blob = new Blob(['\ufeff' + toSrt()], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = (srtName || 'subtitles') + '.srt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    say('اتنزّل ملف SRT (' + cues.length + ' توقيت).');
+  }
+  async function burn() {
+    if (!vid) { say('حمّل فيديو الأول.'); return; }
+    if (!cues.length) { say('مفيش ترجمة تحرقها.'); return; }
+    const btn = $('burn');
+    btn.disabled = true;
+    try {
+      say('بيجهّز المحرك والخط…');
+      await ensureFfmpeg((p, t) => say((t || 'بيجهّز') + ' ' + Math.round(p) + '%'));
+      const inName = '/in.' + (ext(srtName) || 'mp4');
+      const buf = await (await fetch(url)).arrayBuffer();
+      await ff.call('write', { path: inName, buf: buf }, [buf]);
+      const sb = new TextEncoder().encode(toSrt());
+      await ff.call('write', { path: '/subs.srt', buf: sb.buffer }, [sb.buffer]);
+      if (!SUB.font) {
+        try {
+          const fr = await fetch('https://cdn.jsdelivr.net/gh/googlefonts/noto-fonts@main/hinted/ttf/NotoNaskhArabic/NotoNaskhArabic-Regular.ttf');
+          if (fr.ok) SUB.font = await fr.arrayBuffer();
+        } catch (e) { SUB.font = null; }
+      }
+      if (SUB.font) await ff.call('write', { path: '/naskh.ttf', buf: SUB.font }, [SUB.font.slice(0)]);
+      say('بيحرق الترجمة…');
+      ff.logs = [];
+      const style = "FontName=" + (SUB.font ? 'Noto Naskh Arabic' : 'DejaVu Sans') + ",FontSize=" + ($('fsize') ? $('fsize').value : 22) + ",PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=40";
+      const vf = "subtitles=/subs.srt" + (SUB.font ? ':fontsdir=/' : '') + ":force_style='" + style + "'";
+      const r = await ff.call('exec', { args: ['-hide_banner', '-y', '-i', inName, '-vf', vf, '-c:v', 'libx264', '-crf', '20', '-preset', 'veryfast', '-c:a', 'copy', '/out.mp4'] });
+      if (r.ret !== 0) {
+        const lg = ff.logs.join('\n');
+        const line = (lg.match(/^.*(error|Error|No such|Invalid|Unable|fontconfig|libass).*$/m) || [])[0] || ('كود ' + r.ret);
+        throw new Error(line.trim().slice(0, 240));
+      }
+      const out = await ff.call('read', { path: '/out.mp4' });
+      await ffClean([inName, '/out.mp4', '/subs.srt', '/naskh.ttf']);
+      const blob = new Blob([out], { type: 'video/mp4' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = (srtName || 'video') + '-subs.mp4';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 6000);
+      if (OUTPICK.ready()) OUTPICK.save((srtName || 'video') + '-subs.mp4', blob, 'subs');
+      say('اتحرقت الترجمة · ' + Math.round(blob.size / 1024) + ' كيلو — الملف نزل.');
+    } catch (e) {
+      say('الحرق فشل: ' + ((e && e.message) || e));
+    }
+    btn.disabled = false;
+  }
+  function loadFile(f) {
+    if (!f) return;
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(f);
+    srtName = f.name.replace(/\.[^.]+$/, '');
+    if (!vid) {
+      vid = document.createElement('video');
+      vid.controls = true; vid.style.width = '100%'; vid.style.borderRadius = '10px';
+      vid.ontimeupdate = sync;
+      $('stage').insertBefore(vid, $('ov'));
+    }
+    vid.src = url;
+    $('ov').style.display = 'none';
+    $('fname').textContent = f.name;
+    say('الفيديو جاهز — استورد SRT أو اكتب التوقيتات.');
+  }
+  function mount(container) {
+    root = container; root.id = 'tool-subs';
+    root.innerHTML = `
+      <div class="sbwrap">
+        <div class="sbbar">
+          <button class="btn" id="sb-pickv">حمّل فيديو</button>
+          <input type="file" id="sb-vfile" accept="video/*,.mp4,.mov,.webm,.mkv" hidden>
+          <button class="btn" id="sb-picks">استورد SRT</button>
+          <input type="file" id="sb-sfile" accept=".srt,.txt,text/plain" hidden>
+          <button class="btn" id="sb-add">أضف توقيت</button>
+          <button class="btn" id="sb-srt">نزّل SRT</button>
+          <button class="btn go" id="sb-burn">احرق الترجمة على الفيديو</button>
+          <span id="sb-fname" class="sblb"></span>
+        </div>
+        <p id="sb-msg" class="sbmsg">حمّل فيديو، استورد SRT أو اكتب التوقيتات، وشوف الترجمة على الفيديو قبل الحرق.</p>
+        <div class="sbstage" id="sb-stage"><div id="sb-ov" class="sbov"></div></div>
+        <div class="sbbar">
+          <span class="sblb">إزاحة كل الترجمة</span>
+          <button class="btn sm" id="sb-m1">−1 ث</button>
+          <button class="btn sm" id="sb-m05">−0.5</button>
+          <button class="btn sm" id="sb-p05">+0.5</button>
+          <button class="btn sm" id="sb-p1">+1 ث</button>
+          <label class="sblb">حجم الخط في الحرق <input type="number" id="sb-fsize" value="22" min="10" max="48" style="width:64px"></label>
+          <span class="sblb" id="sb-count"></span>
+        </div>
+        <div class="sblist" id="sb-list"></div>
+      </div>`;
+    $('pickv').onclick = () => $('vfile').click();
+    $('vfile').onchange = e => { const f = e.target.files[0]; if (f) loadFile(f); e.target.value = ''; };
+    $('picks').onclick = () => $('sfile').click();
+    $('sfile').onchange = async e => {
+      const f = e.target.files[0];
+      if (f) {
+        const txt = await f.text();
+        const parsed = parseSrt(txt);
+        if (!parsed.length) { say('الملف ده مش SRT صالح.'); return; }
+        cues = parsed; srtName = f.name.replace(/\.srt$/i, ''); paintTable(); say('اتحمّل ' + cues.length + ' توقيت من الملف.');
+      }
+      e.target.value = '';
+    };
+    $('add').onclick = addCue;
+    $('srt').onclick = downloadSrt;
+    $('burn').onclick = burn;
+    $('m1').onclick = () => offset(-1);
+    $('m05').onclick = () => offset(-0.5);
+    $('p05').onclick = () => offset(0.5);
+    $('p1').onclick = () => offset(1);
+    paintTable();
+  }
+  const api = { mount: mount, font: null, get cues() { return cues; }, setCues: (c) => { cues = c; paintTable(); } };
+  return api;
+})();
+
+TOOLS.push({
+  id: 'subs', n: 20, cat: 'video', kind: 'video', custom: true, noFile: true,
+  title: 'الترجمة والتفريغ',
+  sub: 'SRT: استيراد وتحرير التوقيتات ومعاينة على الفيديو وحرق وتصدير',
+  action: '',
+  advNote: 'أدوات الترجمة بتشتغل على نفس الفيديو والتوقيتات اللي في الشاشة.',
+  opts: [
+    { key: 'soff', type: 'button', adv: true, label: 'إزاحة الترجمة', text: 'أرجع الترجمة 0.5 ث', alt: true, onClick: () => { const b = document.querySelector('#sb-m05'); if (b) b.click(); } },
+    { key: 'ssoff', type: 'button', adv: true, label: '', text: 'قدّم الترجمة 0.5 ث', alt: true, onClick: () => { const b = document.querySelector('#sb-p05'); if (b) b.click(); } },
+    { key: 'ssrt', type: 'button', adv: true, label: 'تصدير', text: 'نزّل SRT', onClick: () => { const b = document.querySelector('#sb-srt'); if (b) b.click(); } },
+    { key: 'sburn', type: 'button', adv: true, label: 'حرق', text: 'احرق على الفيديو', onClick: () => { const b = document.querySelector('#sb-burn'); if (b) b.click(); } },
+    { key: 'asr', dis: true, adv: true, label: 'التفريغ الآلي (Whisper)', reason: 'بيتحمّل موديل 40-80 ميجا مرة واحدة وبيبقى بطيء على لابتوب ضعيف — في الدفعة الجاية.' }
+  ],
+  mount: (body) => { SUB.mount(body); }
 });
 
 /* ============================== التشغيل ============================== */
