@@ -3426,13 +3426,14 @@ TOOLS.push({
     await ff.call('write', { path: inName, buf: buf }, [buf]);
     ctx.progress(55, 'بيقرا بيانات الملف…');
     ff.logs = [];
-    try { await ff.call('exec', { args: ['-hide_banner', '-i', inName] }); } catch (e) {}
+    const guard = (pr, ms) => Promise.race([pr, new Promise(r => setTimeout(r, ms))]);
+    try { await guard(ff.call('exec', { args: ['-hide_banner', '-i', inName, '-t', '0.1', '-f', 'null', '/dev/null'] }), 40000); } catch (e) {}
     const info = ff.logs.join('\n');
     let loud = null;
     if (ctx.opt('deep')) {
       ctx.progress(70, 'بيقيس مستوى الصوت…');
       ff.logs = [];
-      try { await ff.call('exec', { args: ['-hide_banner', '-i', inName, '-vn', '-af', 'loudnorm=I=-14:TP=-1:LRA=11:print_format=json', '-f', 'null', '/dev/null'] }); } catch (e) {}
+      try { await guard(ff.call('exec', { args: ['-hide_banner', '-i', inName, '-vn', '-af', 'loudnorm=I=-14:TP=-1:LRA=11:print_format=json', '-f', 'null', '/dev/null'] }), 60000); } catch (e) {}
       const lg = ff.logs.join('\n');
       const gv = (k) => { const m = lg.match(new RegExp('"' + k + '"\\s*:\\s*"(-?[\\d.]+)"')); return m ? +m[1] : null; };
       if (gv('input_i') !== null) loud = { i: gv('input_i'), tp: gv('input_tp'), lra: gv('input_lra') };
@@ -3458,7 +3459,7 @@ TOOLS.push({
       ['معدل الإطارات', fps ? fps.toFixed(2) + ' fps' : '—'],
       ['المدة', dur ? Math.floor(dur / 60) + ':' + ('0' + Math.round(dur % 60)).slice(-2) + ' (' + dur.toFixed(2) + ' ث)' : '—'],
       ['الحجم', sizeMB.toFixed(2) + ' ميجا'],
-      ['معدل البت', kbps ? kbps + ' kbps (~' + (kbps / 8000).toFixed(2) + ' ميجا/ث)' : '—'],
+      ['معدل البت', kbps ? kbps + ' kbps (~' + (kbps / 8000).toFixed(2) + ' ميجابايت/ث)' : '—'],
       ['كوديك الفيديو', vcodec],
       ['كوديك الصوت', acodec + (am ? ' · ' + arate + ' · ' + am[3].trim() : '')],
       ['مستوى الصوت', loud ? loud.i.toFixed(1) + ' LUFS · المدى ' + (loud.lra || 0).toFixed(1) : (ctx.opt('deep') ? 'مقدرش يقيس' : 'مقفول')],
@@ -3471,7 +3472,7 @@ TOOLS.push({
       if (fps && fps < 24) warn.push('معدل الإطارات ' + fps.toFixed(1) + ' أقل من 24 — الحركة هتبان متقطعة');
       if (loud && loud.i > -10) warn.push('الصوت عالي أوي (' + loud.i.toFixed(1) + ' LUFS) — يوتيوب بيخفّضه، استهدف -14');
       if (loud && loud.i < -20) warn.push('الصوت واطي (' + loud.i.toFixed(1) + ' LUFS) — استهدف -14');
-      if (loud && loud.tp > -1) warn.push('الذروة ' + loud.tp.toFixed(1) + ' dBTP — فوق -1 ممكن يعمل تشويه بعد الضغط');
+      if (loud && loud.tp > -0.95) warn.push('الذروة ' + loud.tp.toFixed(1) + ' dBTP — عند -1 أو أعلى ممكن يحصل تشويه بعد الضغط');
       if (kbps && kbps < 1500 && h >= 1080) warn.push('البت ريت ' + kbps + ' kbps قليل لـ1080p — يوتيوب بينصح 8-12 ميجا/ث');
     } else if (plat === 'reels') {
       if (ratio && Math.abs(ratio - 9 / 16) > 0.02) warn.push('النسبة ' + ratio.toFixed(2) + ':1 — ريلز بياخد 9:16 (1080×1920)');
@@ -3498,6 +3499,7 @@ TOOLS.push({
       nodes.push(ctx.download('delivery-check-' + Date.now().toString(36) + '.txt', new Blob([txt], { type: 'text/plain;charset=utf-8' }), 'نزّل التقرير TXT'));
     }
     ctx.setResult(nodes);
+    ctx.progress(100, 'خلص');
     ctx.status('تم الفحص', 'ok');
   }
 });
