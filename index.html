@@ -4985,6 +4985,632 @@ TOOLS.push({
   mount: (body) => { ANIM.mount(body); }
 });
 
+/* ============================== 22 · تحليل الفيديو ============================== */
+const ANALYZE = (() => {
+  let root = null, file = null, url = '', meta = null, busy = false, canceled = false;
+  let data = null, sheetBlob = null;
+  const $ = id => root && root.querySelector('#anl-' + id);
+  const say = (t, kind) => { const m = $('msg'); if (!m) return; m.className = 'anmsg' + (kind ? ' ' + kind : ''); m.textContent = t || ''; };
+  const pad = (n, w) => String(Math.floor(Math.max(0, n))).padStart(w || 2, '0');
+  const tcs = t => { const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = Math.floor(t % 60); return (h ? pad(h) + ':' : '') + pad(m) + ':' + pad(s); };
+  const tcsT = t => tcs(t) + '.' + pad(Math.round((t - Math.floor(t)) * 10), 1);
+  const num = (v, d) => (isFinite(v) ? v.toFixed(d == null ? 1 : d) : '—');
+  const pl = (n, one, two, many) => (n === 1 ? one : n === 2 ? two : many);
+
+  function prog(p, label) {
+    const bar = $('bar'), pct = $('pct'), pl = $('plabel');
+    const v = clamp(p, 0, 100);
+    if (bar) bar.style.width = v + '%';
+    if (pct) pct.textContent = Math.round(v) + '%';
+    if (pl && label) pl.textContent = label;
+  }
+
+  /* ---------- كشف المشاهد ---------- */
+  async function detect(inName, dur, thr) {
+    const nCh = Math.max(1, Math.min(6, Math.ceil(dur / 60)));
+    const cuts = [];
+    for (let c = 0; c < nCh; c++) {
+      if (canceled) throw new CancelError();
+      const st0 = (dur * c) / nCh, len = dur / nCh + 0.6;
+      const f = '/an-sc' + c + '.txt';
+      ff.logs = [];
+      const r = await ff.call('exec', { args: ['-hide_banner', '-y', '-ss', st0.toFixed(3), '-t', len.toFixed(3), '-i', inName, '-an', '-vf', "scale=320:-2,select='gt(scene," + thr + ")',metadata=print:file=" + f, '-f', 'null', '-'] });
+      if (canceled) throw new CancelError();
+      if (r.ret !== 0) throw new Error('كشف المشاهد وقف بخطأ' + (lastError() ? ': ' + lastError() : ''));
+      let txt = '';
+      try { const b = await ff.call('read', { path: f }); txt = new TextDecoder().decode(b); await ffClean([f]); } catch (e) {}
+      const re = /pts_time:\s*([0-9]*\.?[0-9]+)/g; let m;
+      while ((m = re.exec(txt))) { const t = parseFloat(m[1]); if (isFinite(t)) cuts.push(st0 + t); }
+      prog(6 + ((c + 1) / nCh) * 55, 'بيكشف المشاهد… ' + (c + 1) + '/' + nCh);
+    }
+    cuts.sort((a, b) => a - b);
+    const out = [];
+    for (const t of cuts) { if (!out.length || t - out[out.length - 1] > 0.12) out.push(+t.toFixed(3)); }
+    return out;
+  }
+
+  /* ---------- مستويات الصوت ---------- */
+  async function levels(inName) {
+    prog(62, 'بيقرا الصوت…');
+    const r = await ff.call('exec', { args: ['-hide_banner', '-y', '-i', inName, '-vn', '-ac', '1', '-ar', '8000', '-f', 'wav', '/an-a.wav'] });
+    if (canceled) throw new CancelError();
+    if (r.ret !== 0) return null;
+    let b;
+    try { b = await ff.call('read', { path: '/an-a.wav' }); } catch (e) { return null; }
+    await ffClean(['/an-a.wav']);
+    const dv = new DataView(b);
+    let off = 12, dataOff = -1, dataLen = 0, sr = 8000;
+    while (off + 8 <= b.byteLength) {
+      const id = String.fromCharCode(dv.getUint8(off), dv.getUint8(off + 1), dv.getUint8(off + 2), dv.getUint8(off + 3));
+      const sz = dv.getUint32(off + 4, true);
+      if (id === 'fmt ') sr = dv.getUint32(off + 12, true) || 8000;
+      if (id === 'data') { dataOff = off + 8; dataLen = Math.min(sz, b.byteLength - dataOff); break; }
+      off += 8 + sz + (sz & 1);
+    }
+    if (dataOff < 0 || dataLen < 4) return null;
+    const n = Math.floor(dataLen / 2), win = sr;
+    const lv = [];
+    for (let i = 0; i + win <= n; i += win) {
+      let sum = 0;
+      for (let k = 0; k < win; k++) { const v = dv.getInt16(dataOff + (i + k) * 2, true) / 32768; sum += v * v; }
+      const rms = Math.sqrt(sum / win);
+      lv.push(+(rms > 0 ? Math.max(-100, 20 * Math.log10(rms)) : -100).toFixed(1));
+    }
+    prog(70, 'بيحسب المستويات…');
+    return lv;
+  }
+
+  function audioRanges(lv) {
+    if (!lv || !lv.length) return null;
+    const sorted = lv.slice().sort((a, b) => a - b);
+    const p85 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.85))];
+    const ref = Math.max(p85, -50);
+    const silTh = Math.min(-32, Math.max(-60, ref - 28));
+    const peakTh = Math.max(ref - 2, -22);
+    const sil = []; let run = -1;
+    lv.forEach((v, i) => {
+      if (v <= silTh) { if (run < 0) run = i; }
+      else if (run >= 0) { sil.push([run, i]); run = -1; }
+    });
+    if (run >= 0) sil.push([run, lv.length]);
+    const pk = [];
+    for (let i = 1; i < lv.length; i++) {
+      if (lv[i] >= peakTh && lv[i] - lv[i - 1] >= 10) {
+        if (pk.length && pk[pk.length - 1][1] >= i) pk[pk.length - 1][1] = i + 1;
+        else pk.push([i, i + 1]);
+      }
+    }
+    const silentSec = sil.reduce((a, r) => a + (r[1] - r[0]), 0);
+    return {
+      levels: lv, silTh: +silTh.toFixed(1), peakTh: +peakTh.toFixed(1), silence: sil, peaks: pk,
+      silentSec: silentSec, avg: +(lv.reduce((a, b) => a + b, 0) / lv.length).toFixed(1),
+      peak: +Math.max.apply(null, lv).toFixed(1), low: +Math.min.apply(null, lv).toFixed(1)
+    };
+  }
+
+  /* ---------- إطار واحد ---------- */
+  async function grab(inName, t) {
+    const r = await ff.call('exec', { args: ['-hide_banner', '-y', '-ss', Math.max(0, t).toFixed(3), '-i', inName, '-frames:v', '1', '-vf', 'scale=320:-2', '-q:v', '3', '/an-f.jpg'] });
+    if (r.ret !== 0) return null;
+    let b;
+    try { b = await ff.call('read', { path: '/an-f.jpg' }); } catch (e) { return null; }
+    if (!b || b.byteLength < 200) return null;
+    try { return await createImageBitmap(new Blob([b], { type: 'image/jpeg' })); } catch (e) { return null; }
+  }
+
+  function pickFrames(scenes, maxN, dur) {
+    // لو المشاهد أكتر من الإطارات: إطار واحد من كل مشهد بتباعد متساوي
+    if (scenes.length >= maxN) {
+      const out = [], seen = {};
+      for (let i = 0; i < maxN; i++) {
+        const s = scenes[Math.round((i * (scenes.length - 1)) / Math.max(1, maxN - 1))];
+        if (!seen[s.i]) { seen[s.i] = 1; out.push(Object.assign({}, s, { one: true })); }
+      }
+      return out;
+    }
+    // مشاهد أقل من الإطارات: نوزّع الإطارات على طول الفيديو، وكل إطار بياخد رقم مشهده
+    const out = [];
+    for (let i = 0; i < maxN; i++) {
+      const t = (dur * (i + 0.5)) / maxN;
+      const sc = scenes.find(x => t >= x.a && t < x.b) || scenes[scenes.length - 1];
+      out.push({ i: sc.i, a: t, b: t, d: sc.d, at: t, one: false });
+    }
+    return out;
+  }
+
+  /* ---------- الكونتاكت شيت ---------- */
+  function drawSheet(frames, o) {
+    const cols = o.cols, tw = 320, th = 180, gut = 12, lab = 30, head = 84, foot = 38;
+    const rows = Math.max(1, Math.ceil(frames.length / cols));
+    const W = cols * tw + (cols + 1) * gut;
+    const H = head + rows * (th + lab + gut) + foot;
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#0e1116'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#141a22'; g.fillRect(0, 0, W, head);
+    g.fillStyle = '#3ddc97'; g.fillRect(0, head - 2, W, 2);
+    g.textBaseline = 'alphabetic';
+    g.direction = 'rtl';
+    g.textAlign = 'right';
+    g.font = '700 27px ' + AR_STACK;
+    g.fillStyle = '#e7edf4';
+    g.fillText('كونتاكت شيت — ' + o.name, W - gut - 6, 40);
+    g.font = '400 15px ' + AR_STACK;
+    g.fillStyle = '#94a3b4';
+    g.fillText('المدة ' + tcs(o.dur) + ' · ' + pl(o.count, 'مشهد واحد', 'مشهدين', o.count + ' مشاهد') + ' · ' + pl(frames.length, 'إطار واحد', 'إطارين', frames.length + ' إطارات'), W - gut - 6, 66);
+    frames.forEach((f, i) => {
+      const cx = gut + (i % cols) * (tw + gut);
+      const cy = head + Math.floor(i / cols) * (th + lab + gut);
+      g.fillStyle = '#0a0f14'; g.fillRect(cx, cy, tw, th);
+      try { g.drawImage(f.bmp, cx, cy, tw, th); } catch (e) {}
+      g.strokeStyle = '#28313c'; g.lineWidth = 1; g.strokeRect(cx + 0.5, cy + 0.5, tw - 1, th - 1);
+      g.fillStyle = 'rgba(10,15,20,.72)'; g.fillRect(cx, cy, 44, 22);
+      g.textAlign = 'center'; g.direction = 'ltr';
+      g.font = '700 13px ' + AR_STACK; g.fillStyle = '#3ddc97';
+      g.fillText('#' + f.n, cx + 22, cy + 16);
+      g.textAlign = 'right'; g.direction = 'rtl';
+      g.font = '700 17px ' + AR_STACK; g.fillStyle = '#e7edf4';
+      g.fillText(tcsT(f.t), cx + tw, cy + th + 21);
+      g.textAlign = 'left';
+      if (f.one !== false) {
+        g.font = '400 14px ' + AR_STACK; g.fillStyle = '#94a3b4';
+        g.fillText(f.dur.toFixed(1) + ' ث', cx, cy + th + 21);
+      }
+    });
+    g.textAlign = 'right'; g.direction = 'rtl';
+    g.font = '400 13px ' + AR_STACK; g.fillStyle = '#6b7b8c';
+    g.fillText('أدوات المونتاج · تحليل الفيديو · استنتاج من البكسل والصوت', W - gut - 6, H - 13);
+    return cv;
+  }
+
+  /* ---------- منحنى الصوت ---------- */
+  function drawAudio(au, dur) {
+    const W = 1240, H = 336, padL = 66, padR = 18, padT = 34, padB = 68;
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#0e1116'; g.fillRect(0, 0, W, H);
+    const x0 = padL, x1 = W - padR, y0 = padT, y1 = H - padB;
+    const dMin = -60, dMax = 0;
+    const X = t => x0 + (t / Math.max(dur, 0.001)) * (x1 - x0);
+    const Y = db => y1 - ((clamp(db, dMin, dMax) - dMin) / (dMax - dMin)) * (y1 - y0);
+    au.silence.forEach(r => {
+      g.fillStyle = 'rgba(255,107,107,.14)';
+      g.fillRect(X(r[0]), y0, Math.max(2, X(r[1]) - X(r[0])), y1 - y0);
+    });
+    au.peaks.forEach(r => {
+      g.fillStyle = 'rgba(255,176,32,.18)';
+      g.fillRect(X(r[0]), y0, Math.max(2, X(r[1]) - X(r[0])), y1 - y0);
+    });
+    g.strokeStyle = '#28313c'; g.lineWidth = 1;
+    [-60, -40, -20, 0].forEach(db => {
+      const y = Y(db);
+      g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke();
+      g.fillStyle = '#6b7b8c'; g.font = '400 12px ' + AR_STACK; g.textAlign = 'right'; g.direction = 'ltr';
+      g.fillText(db + ' dB', x0 - 8, y + 4);
+    });
+    const step = Math.max(1, Math.round(dur / 8));
+    for (let t = 0; t <= dur; t += step) {
+      const x = X(t);
+      g.strokeStyle = 'rgba(40,49,60,.7)'; g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y1); g.stroke();
+      g.fillStyle = '#6b7b8c'; g.font = '400 12px ' + AR_STACK; g.direction = 'ltr';
+      g.textAlign = x < x0 + 26 ? 'left' : (x > x1 - 26 ? 'right' : 'center');
+      g.fillText(tcs(t), x, y1 + 20);
+    }
+    g.beginPath();
+    au.levels.forEach((v, i) => {
+      const x = X(i + 0.5), y = Y(v);
+      if (i === 0) g.moveTo(X(0), y); else g.lineTo(x, y);
+    });
+    g.lineTo(X(Math.min(dur, au.levels.length)), Y(au.levels[au.levels.length - 1] || -100));
+    g.strokeStyle = '#3ddc97'; g.lineWidth = 2; g.stroke();
+    g.lineTo(X(Math.min(dur, au.levels.length)), y1); g.lineTo(X(0), y1); g.closePath();
+    const grd = g.createLinearGradient(0, y0, 0, y1);
+    grd.addColorStop(0, 'rgba(61,220,151,.35)'); grd.addColorStop(1, 'rgba(61,220,151,.03)');
+    g.fillStyle = grd; g.fill();
+    g.textAlign = 'right'; g.direction = 'rtl'; g.fillStyle = '#94a3b4'; g.font = '400 13px ' + AR_STACK;
+    g.fillText('مستوى الصوت (نافذة 1 ثانية) · الصمت أحمر · الارتفاع المفاجئ أصفر', x1, H - 12);
+    return cv;
+  }
+
+  /* ---------- رسم النتائج ---------- */
+  function paint(d, sheet, acv) {
+    const res = $('res');
+    res.innerHTML = '';
+    res.hidden = false;
+    const stat = (k, v) => { const n = el('div', 'anst'); n.appendChild(el('b', null, k)); n.appendChild(el('span', null, v)); return n; };
+    const grid = el('div', 'anstat');
+    grid.appendChild(stat('عدد المشاهد', String(d.stats.count)));
+    grid.appendChild(stat('متوسط طول المشهد', num(d.stats.avg) + ' ث'));
+    grid.appendChild(stat('القطع في الدقيقة', num(d.stats.cpm)));
+    grid.appendChild(stat('أطول مشهد', num(d.stats.max) + ' ث'));
+    grid.appendChild(stat('أقصر مشهد', num(d.stats.min) + ' ث'));
+    grid.appendChild(stat('مدة الفيديو', tcs(d.file.duration)));
+    res.appendChild(el('div', 'ansec', 'الإيقاع'));
+    res.appendChild(grid);
+
+    res.appendChild(el('div', 'ansec', 'المشاهد'));
+    const wrap = el('div', 'anscroll');
+    const tb = el('table', 'antbl');
+    const thr = el('thead');
+    thr.innerHTML = '<tr><th>#</th><th>البداية</th><th>النهاية</th><th>الطول</th><th></th></tr>';
+    tb.appendChild(thr);
+    const tbody = el('tbody');
+    d.scenes.forEach(s => {
+      const tr = el('tr');
+      const uniqMax = d.stats.count > 1 && d.scenes.filter(x => x.d === d.stats.max).length === 1;
+      const uniqMin = d.stats.count > 1 && d.scenes.filter(x => x.d === d.stats.min).length === 1;
+      const mark = (uniqMax && s.d === d.stats.max) ? 'الأطول' : (uniqMin && s.d === d.stats.min) ? 'الأقصر' : '';
+      tr.innerHTML = '<td>' + s.i + '</td><td>' + tcsT(s.a) + '</td><td>' + tcsT(s.b) + '</td><td>' + s.d.toFixed(1) + ' ث</td><td style="color:var(--dim2)">' + mark + '</td>';
+      tbody.appendChild(tr);
+    });
+    tb.appendChild(tbody);
+    wrap.appendChild(tb);
+    res.appendChild(wrap);
+
+    if (sheet) {
+      res.appendChild(el('div', 'ansec', 'الكونتاكت شيت'));
+      res.appendChild(sheet);
+    }
+    if (acv && d.audio) {
+      res.appendChild(el('div', 'ansec', 'الصوت'));
+      const line = el('div', 'aninfo');
+      line.innerHTML = 'متوسط المستوى <b>' + d.audio.avg + ' dB</b> · أعلى نقطة <b>' + d.audio.peak + ' dB</b> · أهدأ نقطة <b>' + d.audio.low + ' dB</b> · إجمالي الصمت <b>' + num(d.audio.silentSec, 0) + ' ث</b> (' + num((d.audio.silentSec / Math.max(d.file.duration, 0.1)) * 100, 0) + '%)';
+      res.appendChild(line);
+      res.appendChild(acv);
+      const rng = (arr, cls, label) => {
+        if (!arr.length) { const p = el('div', 'anmsg', label + ': مفيش.'); res.appendChild(p); return; }
+        const box = el('div', 'aninfo');
+        box.innerHTML = '<b>' + label + '</b><br>' + arr.slice(0, 14).map(r => tcsT(r[0]) + ' → ' + tcsT(r[1]) + ' (' + (r[1] - r[0]).toFixed(1) + ' ث)').join('<br>') + (arr.length > 14 ? '<br>… و' + (arr.length - 14) + ' غيرها' : '');
+        res.appendChild(box);
+      };
+      rng(d.audio.silence, 'sil', 'فترات الصمت');
+      rng(d.audio.peaks, 'pk', 'ارتفاعات مفاجئة في الصوت');
+    } else {
+      res.appendChild(el('div', 'anmsg', 'الفيديو ده مالوش مسار صوت — التحليل اتعمل على الصورة بس.'));
+    }
+  }
+
+  /* ---------- التقارير ---------- */
+  function mdReport(d) {
+    const L = [];
+    L.push('# تحليل الفيديو — ' + d.file.name);
+    L.push('');
+    L.push('> التحليل ده استنتاج من البكسل والصوت: كشف القطعات من تغيّر المشهد، ومستوى الصوت من عيّنات كل ثانية.');
+    L.push('> التطبيق مش بيعرف البرنامج اللي اتعمل بيه الفيديو، ومش بيتحقق من أي بيانات مكتوبة جوه الملف.');
+    L.push('');
+    L.push('## الملف');
+    L.push('');
+    L.push('| البند | القيمة |');
+    L.push('| --- | --- |');
+    L.push('| الاسم | ' + d.file.name + ' |');
+    L.push('| الحجم | ' + fmtSize(d.file.size) + ' |');
+    L.push('| المدة | ' + tcs(d.file.duration) + ' |');
+    L.push('| الدقة | ' + (d.file.width ? d.file.width + '×' + d.file.height : '—') + ' |');
+    L.push('| حساسية كشف المشاهد | ' + d.settings.threshold + ' |');
+    L.push('| إطارات الكونتاكت شيت | ' + d.settings.frames + ' |');
+    L.push('');
+    L.push('## الإيقاع');
+    L.push('');
+    L.push('- عدد المشاهد: **' + d.stats.count + '**');
+    L.push('- متوسط طول المشهد: **' + num(d.stats.avg) + ' ث**');
+    L.push('- القطع في الدقيقة: **' + num(d.stats.cpm) + '**');
+    L.push('- أطول مشهد: **' + num(d.stats.max) + ' ث** · أقصر مشهد: **' + num(d.stats.min) + ' ث**');
+    L.push('- مشاهد أقصر من ثانية: **' + d.stats.fast + '**');
+    L.push('');
+    L.push('## المشاهد');
+    L.push('');
+    L.push('| # | البداية | النهاية | الطول (ث) |');
+    L.push('| --- | --- | --- | --- |');
+    d.scenes.forEach(s => L.push('| ' + s.i + ' | ' + tcsT(s.a) + ' | ' + tcsT(s.b) + ' | ' + s.d.toFixed(2) + ' |'));
+    L.push('');
+    L.push('## الصوت');
+    L.push('');
+    if (d.audio) {
+      L.push('- متوسط المستوى: **' + d.audio.avg + ' dB** · أعلى نقطة: **' + d.audio.peak + ' dB** · أهدأ نقطة: **' + d.audio.low + ' dB**');
+      L.push('- إجمالي الصمت: **' + num(d.audio.silentSec, 0) + ' ث** (' + num((d.audio.silentSec / Math.max(d.file.duration, 0.1)) * 100, 0) + '%)');
+      L.push('- عتبة الصمت: ' + d.audio.silTh + ' dB · عتبة الارتفاع المفاجئ: ' + d.audio.peakTh + ' dB');
+      L.push('');
+      L.push('### فترات الصمت');
+      L.push('');
+      if (!d.audio.silence.length) L.push('مفيش فترات صمت واضحة.');
+      else d.audio.silence.forEach(r => L.push('- ' + tcsT(r[0]) + ' → ' + tcsT(r[1]) + ' (' + (r[1] - r[0]).toFixed(1) + ' ث)'));
+      L.push('');
+      L.push('### ارتفاعات مفاجئة');
+      L.push('');
+      if (!d.audio.peaks.length) L.push('مفيش ارتفاعات مفاجئة.');
+      else d.audio.peaks.forEach(r => L.push('- ' + tcsT(r[0]) + ' → ' + tcsT(r[1]) + ' (' + (r[1] - r[0]).toFixed(1) + ' ث)'));
+    } else {
+      L.push('الفيديو مالوش مسار صوت.');
+    }
+    L.push('');
+    L.push('## ملاحظات');
+    L.push('');
+    L.push('- الحساسية المستخدمة: ' + d.settings.threshold + ' — لو المشاهد اللي بتتلقط كتير أوي، ارفع الرقم؛ ولو القطعات بتتفوت، نزّله.');
+    L.push('- الأرقام دي من تحليل البكسل والصوت، مش من بيانات وصفية مكتوبة في الملف.');
+    L.push('- اتولّد بواسطة «أدوات المونتاج» — كله على الجهاز، مفيش رفع لأي سيرفر.');
+    L.push('');
+    return L.join('\n');
+  }
+
+  function asciiBase(n) {
+    const b = baseName(n || 'video').replace(/[^\x20-\x7E]/g, '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+    return b || 'video';
+  }
+
+  function save(name, blob, label) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => { try { URL.revokeObjectURL(a.href); } catch (e) {} }, 8000);
+    try { if (OUTPICK && OUTPICK.ready && OUTPICK.ready()) OUTPICK.save(name, blob, 'analyze'); } catch (e) {}
+    say('اتنزّل: ' + label + ' · ' + fmtSize(blob.size), 'ok');
+  }
+
+  /* ---------- قراءة المدة من ffmpeg لو المتصفح معرفش ---------- */
+  async function ffDuration(inName) {
+    ff.logs = [];
+    try { await ff.call('exec', { args: ['-hide_banner', '-i', inName, '-t', '0.1', '-f', 'null', '-'] }); } catch (e) {}
+    const m = /Duration:\s*(\d+):(\d+):([\d.]+)/.exec(ff.logs.join('\n'));
+    if (!m) return 0;
+    return (+m[1]) * 3600 + (+m[2]) * 60 + parseFloat(m[3]);
+  }
+
+  function estSec(size, dur, frames) {
+    return dur / 15 + frames * 0.12 + 1.5 + size / (50 * MB);
+  }
+
+  function paintInfo() {
+    const box = $('info');
+    if (!box) return;
+    if (!file) { box.hidden = true; return; }
+    const dur = (meta && meta.duration) || 0;
+    const frames = +($('frames').value);
+    const est = dur > 0 ? estSec(file.size, dur, frames) : 0;
+    const parts = [];
+    parts.push('الحجم <b>' + fmtSize(file.size) + '</b>');
+    if (dur > 0) parts.push('المدة <b>' + tcs(dur) + '</b>');
+    if (meta && meta.w) parts.push('الدقة <b>' + meta.w + '×' + meta.h + '</b>');
+    if (est > 0) parts.push('الوقت المتوقع للتحليل <b>~' + Math.max(2, Math.round(est)) + ' ث</b>');
+    box.innerHTML = parts.join(' · ');
+    box.hidden = false;
+    if (file.size > 120 * MB || dur > 420) {
+      box.innerHTML += '<br><span style="color:var(--warn)">الملف كبير — التحليل بيشتغل على معالج جهازك، فممكن ياخد وقت أطول بكتير على الأجهزة الضعيفة. سيب التاب مفتوح، وتقدر تلغي في أي وقت.</span>';
+    }
+  }
+
+  async function loadFile(f) {
+    if (!f) return;
+    if (!/^video\//.test(f.type) && !/\.(mp4|mov|mkv|webm|avi|m4v|flv|wmv|mpg|mpeg|ts)$/i.test(f.name)) {
+      say('الملف ده مش فيديو — اختار mp4 أو mov أو mkv أو webm.', 'err');
+      return;
+    }
+    if (url) { try { URL.revokeObjectURL(url); } catch (e) {} }
+    file = f; data = null; sheetBlob = null;
+    url = URL.createObjectURL(f);
+    $('fname').textContent = f.name;
+    $('run').disabled = false;
+    ['md', 'json', 'png'].forEach(k => { const b = $(k); if (b) b.disabled = true; });
+    $('res').hidden = true;
+    $('res').innerHTML = '';
+    say('جاهز للتحليل — اضغط «ابدأ التحليل».');
+    meta = null;
+    paintInfo();
+    meta = await probeMeta(f);
+    paintInfo();
+    if (!meta.duration) {
+      say('بيقرا بيانات الفيديو…');
+      $('run').disabled = true;
+      await ensureFfmpeg((p, t) => prog(p * 0.06, t));
+      const inName = '/an-in.' + (ext(f.name) || 'mp4');
+      const buf = await f.arrayBuffer();
+      await ff.call('write', { path: inName, buf: buf }, [buf]);
+      const d2 = await ffDuration(inName);
+      await ffClean([inName]);
+      if (d2 > 0) { meta = Object.assign({}, meta, { duration: d2 }); paintInfo(); }
+      $('run').disabled = !file;
+      say('جاهز للتحليل — اضغط «ابدأ التحليل».');
+    }
+  }
+
+  async function run() {
+    if (!file || busy) return;
+    if (file.size > LIMIT_HARD) { say('الملف أكبر من الحد (' + fmtSize(LIMIT_HARD) + ').', 'err'); return; }
+    busy = true; canceled = false; data = null; sheetBlob = null;
+    const btn = $('run'), cx = $('cancel');
+    btn.disabled = true; cx.hidden = false;
+    $('res').hidden = true; $('res').innerHTML = '';
+    ['md', 'json', 'png'].forEach(k => { const b = $(k); if (b) b.disabled = true; });
+    prog(0, 'بيبدأ…');
+    say('بيحلّل…');
+    const t0 = performance.now();
+    try {
+      await ensureFfmpeg((p, t) => prog(p * 0.06, t));
+      if (canceled) throw new CancelError();
+      prog(6, 'بيجهّز الملف…');
+      const inName = '/an-in.' + (ext(file.name) || 'mp4');
+      const buf = await file.arrayBuffer();
+      await ff.call('write', { path: inName, buf: buf }, [buf]);
+      if (canceled) throw new CancelError();
+      let dur = (meta && meta.duration) || 0;
+      if (!dur) dur = await ffDuration(inName);
+      if (!dur || !isFinite(dur)) throw new Error('مش قادر أقرا مدة الفيديو — جرّب ملف تاني.');
+      const thr = +($('thr').value);
+      const maxFrames = +($('frames').value);
+      const cols = +($('cols').value);
+
+      const cuts = await detect(inName, dur, thr);
+      const bounds = [0].concat(cuts.filter(t => t > 0.08 && t < dur - 0.08), [dur]);
+      const scenes = [];
+      for (let i = 0; i < bounds.length - 1; i++) {
+        const a = bounds[i], b = bounds[i + 1];
+        if (b - a > 0.04) scenes.push({ i: scenes.length + 1, a: +a.toFixed(2), b: +b.toFixed(2), d: +(b - a).toFixed(2) });
+      }
+      const lv = await levels(inName);
+      if (canceled) throw new CancelError();
+      const ar = lv ? audioRanges(lv) : null;
+
+      const picks = pickFrames(scenes, maxFrames, dur);
+      prog(72, 'بيستخرج الإطارات…');
+      let frames = [];
+      const grabAll = async () => {
+        const out = [];
+        for (let i = 0; i < picks.length; i++) {
+          if (canceled) throw new CancelError();
+          const s = picks[i];
+          const t = Math.min(Math.max(s.at != null ? s.at : s.a + s.d * 0.35, 0.02), Math.max(0, dur - 0.08));
+          let bmp = await grab(inName, t);
+          if (!bmp) bmp = await grab(inName, Math.max(0, s.a + 0.02));
+          if (bmp) out.push({ bmp: bmp, t: t, dur: s.d, n: s.i });
+          prog(72 + ((i + 1) / picks.length) * 20, 'بيستخرج الإطارات… ' + (i + 1) + '/' + picks.length);
+        }
+        return out;
+      };
+      frames = await grabAll();
+      if (!frames.length) {
+        prog(74, 'بيحاول تاني…');
+        const b2 = await file.arrayBuffer();
+        try { await ff.call('write', { path: inName, buf: b2 }, [b2]); } catch (e) {}
+        frames = await grabAll();
+      }
+      if (canceled) throw new CancelError();
+      if (!frames.length) throw new Error('مش قادر أستخرج إطارات من الفيديو ده.');
+
+      prog(94, 'بيرسم الكونتاكت شيت…');
+      try { await arFontP; } catch (e) {}
+      const sheet = drawSheet(frames, { cols: cols, dur: dur, name: file.name, count: scenes.length });
+      sheetBlob = await new Promise(res => sheet.toBlob(res, 'image/png'));
+      const acv = ar ? drawAudio(ar, dur) : null;
+      frames.forEach(f => { try { f.bmp.close(); } catch (e) {} });
+
+      const durs = scenes.map(s => s.d);
+      const st = {
+        count: scenes.length,
+        avg: durs.reduce((a, b) => a + b, 0) / Math.max(1, durs.length),
+        min: Math.min.apply(null, durs),
+        max: Math.max.apply(null, durs),
+        cpm: scenes.length > 1 ? ((scenes.length - 1) / dur) * 60 : 0,
+        fast: scenes.filter(s => s.d < 1).length
+      };
+      data = {
+        file: { name: file.name, size: file.size, duration: +dur.toFixed(2), width: (meta && meta.w) || 0, height: (meta && meta.h) || 0, type: file.type || '' },
+        settings: { threshold: thr, frames: frames.length, cols: cols, windowSec: 1 },
+        stats: { count: st.count, avg: +st.avg.toFixed(2), min: +st.min.toFixed(2), max: +st.max.toFixed(2), cpm: +st.cpm.toFixed(1), fast: st.fast },
+        scenes: scenes,
+        audio: ar ? { windowSec: 1, avg: ar.avg, peak: ar.peak, low: ar.low, silTh: ar.silTh, peakTh: ar.peakTh, silentSec: ar.silentSec, silence: ar.silence, peaks: ar.peaks, levels: ar.levels } : null,
+        generatedAt: new Date().toISOString()
+      };
+      paint(data, sheet, acv);
+      ['md', 'json', 'png'].forEach(k => { const b = $(k); if (b) b.disabled = false; });
+      prog(100, 'خلص');
+      const secs = ((performance.now() - t0) / 1000).toFixed(1);
+      const bits = ['خلص التحليل في ' + secs + ' ثانية'];
+      bits.push(pl(scenes.length, 'مشهد واحد', 'مشهدين', scenes.length + ' مشاهد'));
+      if (ar) bits.push('صوت محلَّل');
+      if (scenes.length === 1) bits.push('مفيش قطعات اتلقطت — جرّب تنزّل الحساسية');
+      say(bits.join(' · '), 'ok');
+    } catch (e) {
+      if (e && (e.name === 'CancelError' || canceled)) {
+        try { ff.kill(); } catch (x) {}
+        say('اتلغى. المحرك هيتجهّز تاني عند أول تحليل جديد.', 'warn');
+      } else {
+        say('التحليل فشل: ' + ((e && e.message) || e), 'err');
+      }
+    } finally {
+      busy = false; btn.disabled = !file; cx.hidden = true;
+    }
+  }
+
+  function mount(container) {
+    root = container;
+    root.id = 'tool-an';
+    root.innerHTML = '<style>' +
+      '#tool-an .anbar{display:flex;gap:9px;align-items:center;flex-wrap:wrap}' +
+      '#tool-an .aninfo{font-size:12.5px;color:var(--dim);background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 12px;line-height:2}' +
+      '#tool-an .aninfo b{color:var(--txt);font-weight:700}' +
+      '#tool-an .anopts{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end}' +
+      '#tool-an .anopt{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--dim)}' +
+      '#tool-an input[type=range]{width:170px;accent-color:var(--acc)}' +
+      '#tool-an select{background:var(--panel2);border:1px solid var(--line2);color:var(--txt);border-radius:9px;padding:7px 9px;font:inherit;font-size:12.5px}' +
+      '#tool-an .anprog{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--dim)}' +
+      '#tool-an .antrack{flex:1;height:8px;background:#0b1015;border:1px solid var(--line);border-radius:99px;overflow:hidden}' +
+      '#tool-an #anl-bar{height:100%;width:0;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .2s}' +
+      '#tool-an .anmsg{font-size:12.5px;color:var(--dim);margin:0;line-height:1.9}' +
+      '#tool-an .anmsg.ok{color:#9ff0cd}#tool-an .anmsg.err{color:#ffb3b3}#tool-an .anmsg.warn{color:#ffd79a}' +
+      '#tool-an .anres{display:flex;flex-direction:column;gap:10px}' +
+      '#tool-an .ansec{font-size:13px;font-weight:700;color:var(--txt);margin-top:4px}' +
+      '#tool-an .anstat{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}' +
+      '#tool-an .anst{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:9px 12px}' +
+      '#tool-an .anst b{display:block;font-size:11.5px;color:var(--dim2);font-weight:600;margin-bottom:3px}' +
+      '#tool-an .anst span{font-size:17px;font-weight:700;color:var(--txt);font-variant-numeric:tabular-nums}' +
+      '#tool-an .anscroll{max-height:280px;overflow:auto;border:1px solid var(--line);border-radius:10px}' +
+      '#tool-an .antbl{width:100%;border-collapse:collapse;font-size:12.5px}' +
+      '#tool-an .antbl th,#tool-an .antbl td{border-bottom:1px solid var(--line);padding:6px 9px;text-align:right}' +
+      '#tool-an .antbl th{color:var(--dim2);font-weight:600;font-size:11.5px;position:sticky;top:0;background:var(--panel2)}' +
+      '#tool-an .antbl td{color:var(--txt);font-variant-numeric:tabular-nums}' +
+      '#tool-an canvas{max-width:100%;display:block;border-radius:10px;border:1px solid var(--line)}' +
+      '#tool-an .annote{font-size:12px;color:var(--dim2);margin:2px 0 0;line-height:1.95;background:rgba(255,176,32,.06);border:1px solid rgba(255,176,32,.3);border-radius:10px;padding:10px 12px}' +
+      '#tool-an .annote b{color:#ffd79a}' +
+      '</style>' +
+      '<div class="anbar">' +
+        '<button class="btn" id="anl-pick" style="flex:0 0 auto">اختار فيديو</button>' +
+        '<input type="file" id="anl-file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v" hidden>' +
+        '<span id="anl-fname" class="anmsg"></span>' +
+      '</div>' +
+      '<div id="anl-info" class="aninfo" hidden></div>' +
+      '<div class="anopts">' +
+        '<label class="anopt">حساسية كشف المشاهد · <span id="anl-thrv" style="color:var(--txt);font-weight:700">0.35</span>' +
+          '<input type="range" id="anl-thr" min="0.1" max="0.8" step="0.05" value="0.35"></label>' +
+        '<label class="anopt">إطارات الكونتاكت شيت' +
+          '<select id="anl-frames"><option>12</option><option selected>20</option><option>30</option><option>48</option></select></label>' +
+        '<label class="anopt">الأعمدة' +
+          '<select id="anl-cols"><option>4</option><option selected>5</option><option>6</option></select></label>' +
+      '</div>' +
+      '<div class="anbar">' +
+        '<button class="btn go" id="anl-run" disabled>ابدأ التحليل</button>' +
+        '<button class="btn" id="anl-cancel" hidden>إلغاء</button>' +
+        '<button class="btn" id="anl-md" disabled>تقرير Markdown</button>' +
+        '<button class="btn" id="anl-json" disabled>تقرير JSON</button>' +
+        '<button class="btn" id="anl-png" disabled>الكونتاكت شيت PNG</button>' +
+      '</div>' +
+      '<div class="anprog"><div class="antrack"><div id="anl-bar"></div></div><span id="anl-plabel">جاهز</span><span id="anl-pct">0%</span></div>' +
+      '<p id="anl-msg" class="anmsg">حمّل فيديو، والتطبيق يقول إزاي اتعمل من الناحية التقنية: المشاهد، إيقاع القطع، ومستوى الصوت.</p>' +
+      '<div id="anl-res" class="anres" hidden></div>' +
+      '<p class="annote"><b>تنبيه:</b> التحليل ده استنتاج من البكسل والصوت — كشف القطعات من تغيّر المشهد، ومستوى الصوت من عيّنة كل ثانية. التطبيق <b>مش</b> بيعرف البرنامج اللي اتعمل بيه الفيديو، ومش بيتحقق من أي بيانات وصفية مكتوبة جوه الملف. والملفات الكبيرة بطيئة على الأجهزة الضعيفة.</p>';
+
+    $('pick').onclick = () => $('file').click();
+    $('file').onchange = () => { const fl = $('file').files; if (fl && fl.length) loadFile(fl[0]); $('file').value = ''; };
+    $('run').onclick = () => run();
+    $('cancel').onclick = () => {
+      if (!busy) { say('مفيش تحليل شغال دلوقتي.', 'warn'); return; }
+      canceled = true; say('بيتوقف…', 'warn');
+      try { ff.kill(); } catch (e) {}
+    };
+    $('thr').oninput = () => { $('thrv').textContent = (+$('thr').value).toFixed(2); paintInfo(); };
+    $('frames').onchange = () => paintInfo();
+    $('md').onclick = () => { if (data) save(asciiBase(file.name) + '-analysis.md', new Blob(['\ufeff' + mdReport(data)], { type: 'text/markdown;charset=utf-8' }), 'تقرير Markdown'); };
+    $('json').onclick = () => { if (data) save(asciiBase(file.name) + '-analysis.json', new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' }), 'تقرير JSON'); };
+    $('png').onclick = () => { if (sheetBlob) save(asciiBase(file.name) + '-contact-sheet.png', sheetBlob, 'الكونتاكت شيت'); };
+    root.ondragover = (e) => { e.preventDefault(); };
+    root.ondrop = (e) => { e.preventDefault(); const fl = Array.from(e.dataTransfer.files || []); if (fl.length) loadFile(fl[0]); };
+  }
+
+  return { mount: mount, state: () => ({ file: file, data: data }) };
+})();
+
+TOOLS.push({
+  id: 'analyze', n: 22, cat: 'video', kind: 'any', custom: true, noFile: true,
+  title: 'تحليل الفيديو',
+  sub: 'كشف المشاهد · كونتاكت شيت · إيقاع القطع · منحنى الصوت · تقرير Markdown و JSON',
+  action: '',
+  advNote: 'التحليل بيشتغل على جهازك بالكامل — مفيش رفع لأي سيرفر.',
+  opts: [],
+  mount: (body) => { ANALYZE.mount(body); }
+});
+
+
 /* ============================== التشغيل ============================== */
 let currentCat = 'all';
 const CATS = [{ k: 'all', t: 'الكل' }, { k: 'video', t: 'فيديو' }, { k: 'audio', t: 'صوت' }, { k: 'image', t: 'صور' }, { k: 'anim', t: 'أنيميشن' }, { k: 'icons', t: 'أيقونات' }];
@@ -5027,7 +5653,7 @@ function buildToolbar() {
 
 
 /* ============================== القائمة الجانبية ============================== */
-const ICONS = { icons: '🎨', extract: '🎧', compress: '📉', denoise: '🔇', bg: '🪄', cut: '✂️', convert: '🔄', loud: '🔊', silence: '🤫', thumb: '📸', webp: '🗂️', record: '⏺️', resize: '📐', speed: '⏩', audio2: '🎚️', info: 'ℹ️' };
+const ICONS = { analyze: '🔎', icons: '🎨', extract: '🎧', compress: '📉', denoise: '🔇', bg: '🪄', cut: '✂️', convert: '🔄', loud: '🔊', silence: '🤫', thumb: '📸', webp: '🗂️', record: '⏺️', resize: '📐', speed: '⏩', audio2: '🎚️', info: 'ℹ️' };
 const SIDE_GROUPS = [['video', 'فيديو'], ['audio', 'صوت'], ['image', 'صور'], ['anim', 'أنيميشن'], ['icons', 'أيقونات']];
 
 function buildSidebar() {
