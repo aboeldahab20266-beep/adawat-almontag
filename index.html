@@ -923,7 +923,11 @@ async function runCard(t, card) {
     if (!t.noFile && !st.meta) st.meta = await probeMeta(st.files[0]);
     await t.run(mkCtx(t, card));
     const secs = ((performance.now() - t0) / 1000);
-    if (!st.canceled) { ui.status.className = 'status ok'; ui.status.textContent = 'تم في ' + secs.toFixed(1) + ' ثانية'; card.classList.add('done'); }
+    if (!st.canceled) {
+      if (ui.status.textContent && ui.status.className !== 'status') ui.status.textContent = ui.status.textContent + ' · ' + secs.toFixed(1) + ' ث';
+      else { ui.status.className = 'status ok'; ui.status.textContent = 'تم في ' + secs.toFixed(1) + ' ثانية'; }
+      card.classList.add('done');
+    }
   } catch (e) {
     if (e && (e.name === 'CancelError' || st.canceled)) { ui.status.className = 'status warn'; ui.status.textContent = 'اتلغى.'; }
     else { ui.status.className = 'status err'; ui.status.textContent = (e && e.message) ? e.message : String(e); }
@@ -3501,6 +3505,126 @@ TOOLS.push({
     ctx.setResult(nodes);
     ctx.progress(100, 'خلص');
     ctx.status('تم الفحص', 'ok');
+  }
+});
+
+
+/* 19) قص بلا ترميز */
+TOOLS.push({
+  id: 'lcut', n: 19, cat: 'video', kind: 'av',
+  title: 'قص بلا ترميز',
+  sub: 'قص فوري بدون إعادة ترميز · أكتر من مقطع · دمجهم في ملف واحد',
+  accept: 'video/*,audio/*,.mp4,.mov,.mkv,.webm,.m4v,.mp3,.wav,.m4a',
+  acceptText: 'MP4 · MOV · MKV · WEBM · MP3 · M4A',
+  action: 'اقص',
+  opts: [
+    { key: 'segs', type: 'text', label: 'المقاطع (mm:ss-mm:ss)', def: '', placeholder: '00:02-00:05, 00:10-00:14 — فاضي = الملف كله' },
+    { key: 'mode', type: 'radio', def: 'fast', values: [{ v: 'fast', t: 'سريع بدون ترميز' }, { v: 'precise', t: 'دقيق بإعادة ترميز' }] },
+    { key: 'crf', type: 'select', adv: true, label: 'جودة القص الدقيق', def: '20', values: [{ v: '18', t: 'عالية (CRF 18)' }, { v: '20', t: 'متوسطة عالية (CRF 20)' }, { v: '23', t: 'أصغر (CRF 23)' }], hint: 'بيتطبق في الوضع الدقيق بس' },
+    { key: 'keepAudio', type: 'switch', adv: true, label: 'حافظ على الصوت', def: true, hint: 'اقفلها لو الملف ملوش صوت أو عايز فيديو صامت' },
+    { key: 'order', type: 'radio', adv: true, label: 'ترتيب المقاطع', def: 'as-is', values: [{ v: 'as-is', t: 'زي ما كتبتها' }, { v: 'sorted', t: 'بالترتيب الزمني' }] }
+  ],
+  run: async (ctx) => {
+    const keepAudio = !!ctx.opt('keepAudio');
+    const mode = ctx.opt('mode');
+    const inName = '/in.' + (ext(ctx.file.name) || 'mp4');
+    const buf = await ctx.buf();
+    await ensureFfmpeg((p, t) => ctx.progress(p * 0.35, t));
+    await ff.call('write', { path: inName, buf: buf }, [buf]);
+    const total = ctx.meta.duration || 0;
+    const raw = String(ctx.opt('segs') || '').trim();
+    let segs = [];
+    if (raw) {
+      for (const part of raw.split(/[,،\n;]+/)) {
+        const t = part.trim();
+        if (!t) continue;
+        const m = t.split(/\s*(?:-|–|to|لـ|الى|إلى)\s*/);
+        if (m.length < 2) throw new Error('مش فاهم المقطع «' + t + '» — اكتبه بالشكل 00:02-00:05');
+        const a = parseTime(m[0]), b = parseTime(m[1]);
+        if (isNaN(a) || isNaN(b)) throw new Error('وقت غلط في المقطع «' + t + '»');
+        if (b <= a) throw new Error('نهاية المقطع «' + t + '» لازم تكون بعد بدايته');
+        if (total && a >= total) throw new Error('بداية «' + t + '» بعد نهاية الملف (' + total.toFixed(1) + ' ث)');
+        segs.push([a, Math.min(b, total || b)]);
+      }
+    }
+    if (!segs.length) segs = [[0, total || 0]];
+    if (ctx.opt('order') === 'sorted') segs.sort((x, y) => x[0] - y[0]);
+    const sumDur = segs.reduce((a, s2) => a + (s2[1] - s2[0]), 0);
+    const tmp = [inName, '/out.mp4', '/list.txt'].concat(segs.map((x, i) => '/seg' + i + '.mp4'));
+    ff.logs = [];
+    ff.onProgress = (p) => {
+      if (!p || !sumDur) return;
+      const done = typeof p.time === 'number' ? p.time / 1e6 : 0;
+      ctx.progress(clamp(35 + (done / sumDur) * 60, 35, 96), mode === 'fast' ? 'بيقص بدون ترميز…' : 'بيعيد الترميز…');
+    };
+    let outName = '/out.mp4';
+    try {
+      if (mode === 'fast') {
+        const parts = [];
+        for (let i = 0; i < segs.length; i++) {
+          ctx.progress(35 + (i / segs.length) * 55, 'بيقص المقطع ' + (i + 1) + ' من ' + segs.length + '…');
+          const seg = '/seg' + i + '.mp4';
+          const args = ['-hide_banner', '-y', '-ss', String(segs[i][0]), '-i', inName, '-t', String(segs[i][1] - segs[i][0]), '-c', 'copy', '-avoid_negative_ts', 'make_zero'];
+          if (!keepAudio) args.push('-an');
+          args.push(seg);
+          const r = await ff.call('exec', { args: args });
+          if (r.ret !== 0) throw new Error('القص السريع فشل على المقطع ' + (i + 1) + (lastError() ? ': ' + lastError() : ''));
+          parts.push(seg);
+        }
+        if (parts.length === 1) outName = parts[0];
+        else {
+          ctx.progress(92, 'بيدمج المقاطع…');
+          const lb = new TextEncoder().encode(parts.map(x => "file '" + x + "'").join('\n'));
+          await ff.call('write', { path: '/list.txt', buf: lb.buffer }, [lb.buffer]);
+          const r2 = await ff.call('exec', { args: ['-hide_banner', '-y', '-f', 'concat', '-safe', '0', '-i', '/list.txt', '-c', 'copy', outName] });
+          if (r2.ret !== 0) throw new Error('الدمج فشل' + (lastError() ? ': ' + lastError() : ''));
+        }
+      } else {
+        const vf = segs.map((s2, i) => '[0:v]trim=' + s2[0] + ':' + s2[1] + ',setpts=PTS-STARTPTS[v' + i + ']').join(';');
+        const af = keepAudio ? ';' + segs.map((s2, i) => '[0:a]atrim=' + s2[0] + ':' + s2[1] + ',asetpts=PTS-STARTPTS[a' + i + ']').join(';') : '';
+        const cc = keepAudio ? segs.map((s2, i) => '[v' + i + '][a' + i + ']').join('') + 'concat=n=' + segs.length + ':v=1:a=1[v][a]' : segs.map((s2, i) => '[v' + i + ']').join('') + 'concat=n=' + segs.length + ':v=1:a=0[v]';
+        const args = ['-hide_banner', '-y', '-i', inName, '-filter_complex', vf + af + ';' + cc, '-map', '[v]'];
+        if (keepAudio) args.push('-map', '[a]', '-c:a', 'aac', '-b:a', '192k');
+        args.push('-c:v', 'libx264', '-crf', String(ctx.opt('crf') || '20'), '-preset', 'veryfast', outName);
+        const r = await ff.call('exec', { args: args });
+        if (r.ret !== 0) throw new Error('القص الدقيق فشل' + (lastError() ? ': ' + lastError() : ''));
+      }
+      const out = await ff.call('read', { path: outName });
+      ff.onProgress = null;
+      ctx.progress(97, 'بيتأكد من المدة الناتجة…');
+      let realDur = 0;
+      try {
+        const pb = out instanceof ArrayBuffer ? out : out.buffer;
+        await ff.call('write', { path: '/probe.mp4', buf: pb }, [pb]);
+        ff.logs = [];
+        await ff.call('exec', { args: ['-hide_banner', '-i', '/probe.mp4', '-t', '0.1', '-f', 'null', '/dev/null'] });
+        const dm2 = ff.logs.join('\n').match(/Duration:\s*(\d+):(\d+):([\d.]+)/);
+        if (dm2) realDur = (+dm2[1]) * 3600 + (+dm2[2]) * 60 + parseFloat(dm2[3]);
+        await ffClean(['/probe.mp4']);
+      } catch (e) { realDur = 0; }
+      await ffClean(tmp);
+      ctx.progress(100, 'خلص');
+      const blob = new Blob([out], { type: 'video/mp4' });
+      const url = ctx.trackUrl(URL.createObjectURL(blob));
+      const info = el('div', 'sizes', '');
+      info.appendChild(ctx.pill('المقاطع: ' + segs.length));
+      info.appendChild(ctx.pill(mode === 'fast' ? 'بدون إعادة ترميز' : 'إعادة ترميز CRF ' + ctx.opt('crf')));
+      info.appendChild(ctx.pill('المطلوب: ' + sumDur.toFixed(2) + ' ث'));
+      if (realDur) info.appendChild(ctx.pill('الناتج الفعلي: ' + realDur.toFixed(2) + ' ث', Math.abs(realDur - sumDur) < 0.35));
+      info.appendChild(ctx.pill('الحجم: ' + fmtSize(blob.size)));
+      ctx.setResult([ctx.player('video', url), info, ctx.download(baseName(ctx.file.name) + '-cut.mp4', blob, 'نزّل المقطع')]);
+      if (mode === 'fast') {
+        const off = realDur ? Math.abs(realDur - sumDur) : 0;
+        ctx.status(off > 0.35
+          ? 'تم بدون إعادة ترميز، بس الحدود اتنقلت لأقرب keyframe: الناتج ' + realDur.toFixed(2) + ' ث بدل ' + sumDur.toFixed(2) + ' ث. لو الدقة مهمة استخدم الوضع الدقيق.'
+          : 'تم بدون إعادة ترميز — الناتج مطابق للمطلوب.', off > 0.35 ? 'warn' : 'ok');
+      }
+      else ctx.status('تم القص الدقيق', 'ok');
+    } catch (e) {
+      ff.onProgress = null;
+      await ffClean(tmp);
+      throw e;
+    }
   }
 });
 
