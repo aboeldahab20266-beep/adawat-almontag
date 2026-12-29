@@ -258,6 +258,39 @@ body.in-tool .card .toolx{display:block}
 #tool-subs .sbcps.hot{color:var(--warn);font-weight:700}
 #tool-subs .sbbtn{font-size:12px;padding:2px 5px;background:transparent;border:1px solid var(--line2);border-radius:6px;color:var(--dim);cursor:pointer}
 #tool-subs .sbempty{font-size:12.5px;color:var(--dim2)}
+
+/* ===== ورشة العمل ===== */
+body:not(.view-tools) #toolbar{display:none !important}
+body.view-tools #toolbar{display:block !important}
+.wsnav{display:flex;flex-direction:column;gap:3px;padding:8px 10px 4px}
+.wsn{display:flex;align-items:center;gap:8px;font:inherit;font-size:13px;color:var(--dim);background:transparent;border:1px solid transparent;border-radius:9px;padding:8px 10px;cursor:pointer;text-align:start}
+.wsn:hover{background:var(--panel2);color:var(--txt)}
+.wsn.on{background:rgba(61,220,151,.12);color:var(--acc);border-color:rgba(61,220,151,.35);font-weight:700}
+.wsbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:9px 12px;margin-bottom:14px}
+.wsbar b{font-size:13px}
+.wsbar .muted{font-size:12px;color:var(--dim2)}
+.wsbar .badge{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--panel2);color:var(--dim)}
+.wsbar .badge.live{background:rgba(74,168,255,.18);color:var(--acc2)}
+.wspanel{display:none}
+.wspanel.on{display:block}
+.wscards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+.wscard{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:13px 14px}
+.wscard .k{font-size:12px;color:var(--dim)}
+.wscard .v{font-size:22px;font-weight:800;color:var(--txt);margin-top:4px}
+.wscard .u{font-size:11px;color:var(--dim2)}
+.wssec{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:13px 14px;margin-bottom:14px}
+.wssec h3{margin:0 0 10px;font-size:14px}
+.wsrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.wslist{display:flex;flex-direction:column;gap:6px}
+.wsitem{display:grid;grid-template-columns:1fr auto auto;gap:9px;align-items:center;border:1px solid var(--line);border-radius:9px;padding:7px 10px;background:#12171e;font-size:12.5px}
+.wsitem .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wsitem .mt{font-size:11px;color:var(--dim2)}
+.wsitem .dot{width:8px;height:8px;border-radius:50%;background:var(--dim2);display:inline-block;margin-inline-end:6px}
+.wsitem .dot.run{background:var(--acc2)}
+.wsitem .dot.ok{background:var(--acc)}
+.wsitem .dot.err{background:var(--err)}
+.wsempty{font-size:12.5px;color:var(--dim2);padding:6px 2px}
+.wsin{font:inherit;font-size:13px;background:var(--panel2);color:var(--txt);border:1px solid var(--line2);border-radius:8px;padding:7px 10px;min-width:200px}
 </style>
 </head>
 <body>
@@ -268,6 +301,14 @@ body.in-tool .card .toolx{display:block}
     <div style="flex:1"><h2>أدوات المونتاج</h2><p class="sub" id="sideCount">15 أداة · كله على جهازك</p></div>
     <button class="side-close" id="sideClose" aria-label="اقفل القائمة">✕</button>
   </div>
+  <nav class="wsnav" id="wsNav" aria-label="أقسام الورشة">
+    <button class="wsn on" data-view="dash">🏠 لوحة التحكم</button>
+    <button class="wsn" data-view="projects">📁 المشاريع</button>
+    <button class="wsn" data-view="tools">🧰 الأدوات</button>
+    <button class="wsn" data-view="queue">⏳ الطابور</button>
+    <button class="wsn" data-view="export">📤 التصدير</button>
+    <button class="wsn" data-view="settings">⚙️ الإعدادات</button>
+  </nav>
   <div class="side-search"><div class="search"><span>🔍</span><input id="sq" type="search" placeholder="دوّر على أداة…"></div></div>
   <nav class="side-list" id="sideList" aria-label="قائمة الأدوات"></nav>
 </aside>
@@ -295,7 +336,21 @@ body.in-tool .card .toolx{display:block}
     <div class="chips" id="chips"></div>
   </div>
 
-  <div id="homeView">
+  <div class="wsbar" id="wsBar">
+    <b id="wsProjName">مفيش مشروع مفتوح</b>
+    <span class="muted" id="wsProjMeta">افتح مشروع عشان تتسجل فيه الملفات والعمليات</span>
+    <span style="flex:1"></span>
+    <button class="btn sm" id="wsNewBtn">مشروع جديد</button>
+    <span class="badge" id="wsQueueBadge">الطابور: فاضي</span>
+  </div>
+
+  <div class="wspanel on" id="wsDash"></div>
+  <div class="wspanel" id="wsProjects"></div>
+  <div class="wspanel" id="wsQueue"></div>
+  <div class="wspanel" id="wsExport"></div>
+  <div class="wspanel" id="wsSettings"></div>
+
+  <div id="homeView" hidden>
     <div class="grid" id="grid"></div>
   </div>
 
@@ -909,6 +964,8 @@ function mkCtx(t, card) {
       const u = ctx.trackUrl(URL.createObjectURL(blob));
       const a = el('a', 'dl', '⬇ ' + (label || 'نزّل') + ' · ' + fmtSize(blob.size));
       a.href = u; a.download = name;
+      st.outSize = (st.outSize || 0) + blob.size;
+      WS.addOutput(name, blob.size, t.title);
       if (OUTPICK.ready()) {
         OUTPICK.save(name, blob, t.id).then(ok => { if (ok) a.textContent = '⬇ ' + (label || 'نزّل') + ' · ' + fmtSize(blob.size) + ' · اتحفظ في الفولدر'; });
       }
@@ -932,6 +989,9 @@ async function runCard(t, card) {
   if (size > LIMIT_HARD) { ui.status.className = 'status err'; ui.status.textContent = 'الملف كبير أوي (' + fmtSize(size) + '). الحد الأقصى ' + fmtSize(LIMIT_HARD) + ' لأن المعالجة بتحصل في ذاكرة المتصفح.'; return; }
   st.running = true; st.canceled = false;
   saveOpts(t.id, st.opts);
+  st.outSize = 0;
+  WS.touchFile(st.files[0], t.title);
+  const qid = WS.qStart(t, st.files[0]);
   clearResult(card);
   ui.go.disabled = true; ui.cancel.classList.add('show'); card.classList.add('busy');
   ui.status.className = 'status'; ui.status.textContent = '';
@@ -946,10 +1006,11 @@ async function runCard(t, card) {
       if (ui.status.textContent && ui.status.className !== 'status') ui.status.textContent = ui.status.textContent + ' · ' + secs.toFixed(1) + ' ث';
       else { ui.status.className = 'status ok'; ui.status.textContent = 'تم في ' + secs.toFixed(1) + ' ثانية'; }
       card.classList.add('done');
+      WS.qEnd(qid, true, st.outSize || 0);
     }
   } catch (e) {
     if (e && (e.name === 'CancelError' || st.canceled)) { ui.status.className = 'status warn'; ui.status.textContent = 'اتلغى.'; }
-    else { ui.status.className = 'status err'; ui.status.textContent = (e && e.message) ? e.message : String(e); }
+    else { ui.status.className = 'status err'; ui.status.textContent = (e && e.message) ? e.message : String(e); WS.qEnd(qid, false, 0); }
     ui.prog.classList.remove('show');
   } finally {
     st.running = false; st.onCancel = null;
@@ -3846,6 +3907,276 @@ TOOLS.push({
   mount: (body) => { SUB.mount(body); }
 });
 
+
+/* ============================== ورشة العمل: مشاريع + طابور + إحصاءات ============================== */
+const WS = (() => {
+  const DB = 'studio', ST = 'kv', K = 'state';
+  let st = { projects: [], curId: null, queue: [], outputs: [], stats: { files: 0, ms: 0 } };
+  const $ = id => document.getElementById(id);
+  function db() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open(DB, 1);
+      r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains(ST)) r.result.createObjectStore(ST); };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+  }
+  async function load() {
+    try {
+      const d = await db();
+      const v = await new Promise((res, rej) => {
+        const tx = d.transaction(ST, 'readonly');
+        const q = tx.objectStore(ST).get(K);
+        q.onsuccess = () => res(q.result);
+        q.onerror = () => rej(q.error);
+      });
+      if (v) st = Object.assign(st, v);
+    } catch (e) {}
+    if (!st.projects) st.projects = [];
+    render();
+  }
+  function save() { try { db().then(d => { d.transaction(ST, 'readwrite').objectStore(ST).put(JSON.parse(JSON.stringify(st)), K); }); } catch (e) {} }
+  const cur = () => st.projects.find(p => p.id === st.curId) || null;
+  function newProject(name) {
+    const p = { id: 'p' + Date.now().toString(36), name: name || ('مشروع ' + (st.projects.length + 1)), at: Date.now(), files: [], log: [] };
+    st.projects.unshift(p); st.curId = p.id; save(); render();
+    return p;
+  }
+  function open(id) { st.curId = id; save(); render(); }
+  function del(id) { st.projects = st.projects.filter(p => p.id !== id); if (st.curId === id) st.curId = null; save(); render(); }
+  function touchFile(file, tool) {
+    const p = cur();
+    if (!p || !file) return;
+    if (!p.files.find(f => f.name === file.name && f.size === file.size)) p.files.push({ name: file.name, size: file.size, tool: tool });
+    if (p.files.length > 60) p.files.shift();
+  }
+  function qStart(tool, file) {
+    const e = { id: 'q' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4), tool: tool.title, toolId: tool.id, file: file ? file.name : '—', status: 'run', t0: Date.now() };
+    st.queue.unshift(e);
+    if (st.queue.length > 60) st.queue.pop();
+    render();
+    return e.id;
+  }
+  function qEnd(id, ok, size) {
+    const e = st.queue.find(x => x.id === id);
+    if (!e) return;
+    e.status = ok ? 'ok' : 'err'; e.ms = Date.now() - e.t0; e.size = size || 0;
+    if (ok) st.stats.files++;
+    st.stats.ms += e.ms;
+    const p = cur();
+    if (p) { p.log.unshift({ tool: e.tool, file: e.file, ok: ok, ms: e.ms, at: Date.now() }); if (p.log.length > 120) p.log.pop(); }
+    save(); render();
+  }
+  function addOutput(name, size, tool) {
+    st.outputs.unshift({ name: name, size: size || 0, tool: tool || '', at: Date.now() });
+    if (st.outputs.length > 80) st.outputs.pop();
+    render();
+  }
+  const fmtMs = ms => ms < 1000 ? Math.round(ms) + ' مللي' : ms < 60000 ? (ms / 1000).toFixed(1) + ' ث' : Math.floor(ms / 60000) + ' د ' + Math.round((ms % 60000) / 1000) + ' ث';
+  const fsz = b => b > 1048576 ? (b / 1048576).toFixed(1) + ' ميجا' : b > 1024 ? Math.round(b / 1024) + ' كيلو' : b + ' بايت';
+  function runningText() {
+    const r = st.queue.filter(q => q.status === 'run');
+    return r.length ? ('شغال دلوقتي: ' + r.map(x => x.tool + ' — ' + x.file).join(' · ')) : 'مفيش حاجة شغالة دلوقتي.';
+  }
+  function render() {
+    const p = cur();
+    if ($('wsProjName')) $('wsProjName').textContent = p ? p.name : 'مفيش مشروع مفتوح';
+    if ($('wsProjMeta')) $('wsProjMeta').textContent = p ? (p.files.length + ' ملف · ' + p.log.length + ' عملية مسجلة') : 'افتح مشروع عشان تتسجل فيه الملفات والعمليات';
+    const running = st.queue.filter(q => q.status === 'run').length;
+    if ($('wsQueueBadge')) {
+      $('wsQueueBadge').textContent = running ? ('الطابور: ' + running + ' شغال') : (st.queue.length ? 'الطابور: ' + st.queue.length + ' عملية' : 'الطابور: فاضي');
+      $('wsQueueBadge').className = 'badge' + (running ? ' live' : '');
+    }
+    renderDash(); renderProjects(); renderQueue(); renderExport();
+  }
+  function renderDash() {
+    const box = $('wsDash'); if (!box) return;
+    const p = cur();
+    box.innerHTML = '';
+    const cards = el('div', 'wscards');
+    const mk = (k, v, u) => { const c = el('div', 'wscard'); c.appendChild(el('div', 'k', k)); c.appendChild(el('div', 'v', v)); if (u) c.appendChild(el('div', 'u', u)); return c; };
+    cards.appendChild(mk('ملفات اتعالجت', String(st.stats.files), 'من أول ما فتحت الورشة'));
+    cards.appendChild(mk('وقت المعالجة', fmtMs(st.stats.ms), 'مجموع زمن العمليات'));
+    cards.appendChild(mk('نواتج جاهزة', String(st.outputs.length), 'في سجل التصدير'));
+    cards.appendChild(mk('مشاريع', String(st.projects.length), p ? ('المفتوح: ' + p.name) : 'مفيش مشروع مفتوح'));
+    box.appendChild(cards);
+    const s1 = el('div', 'wssec');
+    s1.appendChild(el('h3', null, 'المشاريع الأخيرة'));
+    if (!st.projects.length) s1.appendChild(el('div', 'wsempty', 'مفيش مشاريع لسه — اضغط «مشروع جديد» فوق.'));
+    else {
+      const l = el('div', 'wslist');
+      st.projects.slice(0, 5).forEach(pr => {
+        const it = el('div', 'wsitem');
+        it.appendChild(el('span', 'nm', pr.name + (pr.id === st.curId ? ' · مفتوح' : '')));
+        it.appendChild(el('span', 'mt', pr.files.length + ' ملف'));
+        const b = el('button', 'btn sm', 'افتح');
+        b.onclick = () => { open(pr.id); showView('tools'); };
+        it.appendChild(b);
+        l.appendChild(it);
+      });
+      s1.appendChild(l);
+    }
+    box.appendChild(s1);
+    const s2 = el('div', 'wssec');
+    s2.appendChild(el('h3', null, 'إجراءات سريعة'));
+    const row = el('div', 'wsrow');
+    const b1 = el('button', 'btn sm go', 'مشروع جديد'); b1.onclick = () => { newProject(); showView('projects'); };
+    const b2 = el('button', 'btn sm', 'افتح الأدوات'); b2.onclick = () => showView('tools');
+    const b3 = el('button', 'btn sm', 'الطابور'); b3.onclick = () => showView('queue');
+    row.appendChild(b1); row.appendChild(b2); row.appendChild(b3);
+    s2.appendChild(row);
+    s2.appendChild(el('div', 'mt', runningText()));
+    box.appendChild(s2);
+  }
+  function renderProjects() {
+    const box = $('wsProjects'); if (!box) return;
+    box.innerHTML = '';
+    const s1 = el('div', 'wssec');
+    s1.appendChild(el('h3', null, 'مشروع جديد'));
+    const row = el('div', 'wsrow');
+    const inp = document.createElement('input');
+    inp.className = 'wsin'; inp.placeholder = 'اسم المشروع (مثال: ريلز العيد)';
+    const b = el('button', 'btn sm go', 'أنشئ');
+    b.onclick = () => { newProject(inp.value.trim()); inp.value = ''; };
+    row.appendChild(inp); row.appendChild(b);
+    s1.appendChild(row);
+    box.appendChild(s1);
+    const s2 = el('div', 'wssec');
+    s2.appendChild(el('h3', null, 'كل المشاريع'));
+    if (!st.projects.length) s2.appendChild(el('div', 'wsempty', 'مفيش مشاريع بعد.'));
+    else {
+      const l = el('div', 'wslist');
+      st.projects.forEach(pr => {
+        const it = el('div', 'wsitem');
+        const nm = el('span', 'nm', pr.name); nm.title = pr.name;
+        it.appendChild(nm);
+        it.appendChild(el('span', 'mt', pr.files.length + ' ملف · ' + pr.log.length + ' عملية'));
+        const bx = el('span', 'wsrow');
+        const o = el('button', 'btn sm', pr.id === st.curId ? 'مفتوح' : 'افتح');
+        o.onclick = () => { open(pr.id); showView('tools'); };
+        const d = el('button', 'btn sm', 'احذف');
+        d.onclick = () => { if (d.dataset.c === '1') del(pr.id); else { d.dataset.c = '1'; d.textContent = 'تأكيد؟'; } };
+        bx.appendChild(o); bx.appendChild(d);
+        it.appendChild(bx);
+        l.appendChild(it);
+      });
+      s2.appendChild(l);
+    }
+    box.appendChild(s2);
+  }
+  function renderQueue() {
+    const box = $('wsQueue'); if (!box) return;
+    box.innerHTML = '';
+    const s1 = el('div', 'wssec');
+    s1.appendChild(el('h3', null, 'الطابور'));
+    s1.appendChild(el('div', 'mt', runningText()));
+    if (!st.queue.length) s1.appendChild(el('div', 'wsempty', 'مفيش عمليات لسه — شغّل أي أداة وهتظهر هنا.'));
+    else {
+      const l = el('div', 'wslist');
+      st.queue.forEach(q => {
+        const it = el('div', 'wsitem');
+        const nm = el('span', 'nm', '');
+        nm.appendChild(el('span', 'dot ' + q.status, ''));
+        nm.appendChild(document.createTextNode(q.tool + ' · ' + q.file));
+        it.appendChild(nm);
+        it.appendChild(el('span', 'mt', q.status === 'run' ? 'شغال…' : (q.ms ? fmtMs(q.ms) : '')));
+        it.appendChild(el('span', 'mt', q.status === 'ok' ? 'خلص' : q.status === 'err' ? 'فشل' : ''));
+        l.appendChild(it);
+      });
+      s1.appendChild(l);
+    }
+    box.appendChild(s1);
+  }
+  function renderExport() {
+    const box = $('wsExport'); if (!box) return;
+    box.innerHTML = '';
+    const s1 = el('div', 'wssec');
+    s1.appendChild(el('h3', null, 'سجل التصدير'));
+    if (!st.outputs.length) s1.appendChild(el('div', 'wsempty', 'مفيش نواتج لسه.'));
+    else {
+      const l = el('div', 'wslist');
+      st.outputs.forEach(o => {
+        const it = el('div', 'wsitem');
+        it.appendChild(el('span', 'nm', o.name));
+        it.appendChild(el('span', 'mt', o.tool || ''));
+        it.appendChild(el('span', 'mt', fsz(o.size)));
+        l.appendChild(it);
+      });
+      s1.appendChild(l);
+    }
+    const row = el('div', 'wsrow');
+    const b = el('button', 'btn sm', 'نزّل تقرير الورشة (JSON)');
+    b.onclick = () => {
+      const data = { exportedAt: new Date().toISOString(), project: cur(), stats: st.stats, queue: st.queue, outputs: st.outputs };
+      const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'studio-report.json'; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    };
+    row.appendChild(b);
+    s1.appendChild(row);
+    box.appendChild(s1);
+  }
+  return { load, save, newProject, open, del, qStart, qEnd, addOutput, touchFile, render, state: () => st, cur: cur };
+})();
+
+const WS_VIEWS = { dash: 'wsDash', projects: 'wsProjects', tools: 'homeView', queue: 'wsQueue', export: 'wsExport', settings: 'wsSettings' };
+function showView(v) {
+  Object.keys(WS_VIEWS).forEach(k => {
+    const node = document.getElementById(WS_VIEWS[k]);
+    if (!node) return;
+    const on = (k === v);
+    node.hidden = !on;
+    node.classList.toggle('on', on);
+    node.style.display = on ? 'block' : 'none';
+  });
+  const tv = document.getElementById('toolView');
+  if (tv) tv.hidden = true;
+  document.body.classList.remove('in-tool');
+  const tb = document.getElementById('toolbar');
+  if (tb) tb.style.display = (v === 'tools') ? '' : 'none';
+  document.body.classList.toggle('view-tools', v === 'tools');
+  Array.from(document.querySelectorAll('#wsNav .wsn')).forEach(b => b.classList.toggle('on', b.dataset.view === v));
+  const sp = document.getElementById('side');
+  if (sp) sp.classList.remove('open');
+  const sc = document.getElementById('scrim');
+  if (sc) sc.classList.remove('show');
+  if (v === 'settings') renderSettings();
+  window.scrollTo(0, 0);
+}
+function renderSettings() {
+  const box = document.getElementById('wsSettings');
+  if (!box) return;
+  box.innerHTML = '';
+  const s1 = el('div', 'wssec');
+  s1.appendChild(el('h3', null, 'إعدادات الورشة'));
+  const row = el('div', 'wsrow');
+  row.appendChild(el('span', 'mt', 'نمط اسم الملفات المحفوظة:'));
+  const sel = document.createElement('select');
+  sel.className = 'wsin';
+  NAME_PATTERNS.forEach(p2 => { const o = document.createElement('option'); o.value = p2.v; o.textContent = p2.t; sel.appendChild(o); });
+  sel.value = OUTPICK.pattern();
+  sel.onchange = () => OUTPICK.setPattern(sel.value);
+  row.appendChild(sel);
+  s1.appendChild(row);
+  const row2 = el('div', 'wsrow');
+  const b = el('button', 'btn sm', 'امسح بيانات المشاريع والطابور');
+  b.onclick = () => {
+    if (b.dataset.c === '1') {
+      WS.state().projects = []; WS.state().curId = null; WS.state().queue = []; WS.state().outputs = []; WS.state().stats = { files: 0, ms: 0 };
+      WS.save(); WS.render(); b.textContent = 'اتمسحت';
+    } else { b.dataset.c = '1'; b.textContent = 'متأكد؟ اضغط تاني'; }
+  };
+  row2.appendChild(b);
+  s1.appendChild(row2);
+  s1.appendChild(el('div', 'mt', 'المحرك: ffmpeg.wasm بينزل أول مرة (~47 ميجا) وبعدها بيتخزن في المتصفح. الموديلات بتتحمّل عند الحاجة بس.'));
+  box.appendChild(s1);
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('#wsNav .wsn');
+  if (b) { showView(b.dataset.view); return; }
+});
+
 /* ============================== التشغيل ============================== */
 let currentCat = 'all';
 const CATS = [{ k: 'all', t: 'الكل' }, { k: 'video', t: 'فيديو' }, { k: 'audio', t: 'صوت' }, { k: 'image', t: 'صور' }, { k: 'icons', t: 'أيقونات' }];
@@ -3997,6 +4328,9 @@ function markActiveTool() {
 }
 
 renderAll();
+WS.load();
+showView('dash');
+document.getElementById('wsNewBtn').onclick = () => { WS.newProject(); showView('projects'); };
 buildToolbar();
 buildSidebar();
 const _bb = $('#backBtn'); if (_bb) _bb.onclick = closeTool;
