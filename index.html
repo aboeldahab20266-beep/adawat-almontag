@@ -305,6 +305,7 @@ body.view-tools #toolbar{display:block !important}
     <button class="wsn on" data-view="dash">🏠 لوحة التحكم</button>
     <button class="wsn" data-view="projects">📁 المشاريع</button>
     <button class="wsn" data-view="tools">🧰 الأدوات</button>
+    <button class="wsn" data-view="auto">🔗 الأتمتة</button>
     <button class="wsn" data-view="queue">⏳ الطابور</button>
     <button class="wsn" data-view="export">📤 التصدير</button>
     <button class="wsn" data-view="settings">⚙️ الإعدادات</button>
@@ -346,6 +347,7 @@ body.view-tools #toolbar{display:block !important}
 
   <div class="wspanel on" id="wsDash"></div>
   <div class="wspanel" id="wsProjects"></div>
+  <div class="wspanel" id="wsAuto"></div>
   <div class="wspanel" id="wsQueue"></div>
   <div class="wspanel" id="wsExport"></div>
   <div class="wspanel" id="wsSettings"></div>
@@ -4120,7 +4122,7 @@ const WS = (() => {
   return { load, save, newProject, open, del, qStart, qEnd, addOutput, touchFile, render, state: () => st, cur: cur };
 })();
 
-const WS_VIEWS = { dash: 'wsDash', projects: 'wsProjects', tools: 'homeView', queue: 'wsQueue', export: 'wsExport', settings: 'wsSettings' };
+const WS_VIEWS = { dash: 'wsDash', projects: 'wsProjects', tools: 'homeView', auto: 'wsAuto', queue: 'wsQueue', export: 'wsExport', settings: 'wsSettings' };
 function showView(v) {
   Object.keys(WS_VIEWS).forEach(k => {
     const node = document.getElementById(WS_VIEWS[k]);
@@ -4142,6 +4144,7 @@ function showView(v) {
   const sc = document.getElementById('scrim');
   if (sc) sc.classList.remove('show');
   if (v === 'settings') renderSettings();
+  if (v === 'auto') AUTO.render();
   window.scrollTo(0, 0);
 }
 function renderSettings() {
@@ -4177,6 +4180,252 @@ document.addEventListener('click', (e) => {
   if (b) { showView(b.dataset.view); return; }
 });
 
+
+/* ---------- مدير الأتمتة: سلاسل خطوات ---------- */
+const AUTO = (() => {
+  const KEY = 'studio-recipes';
+  const PRESETS = [
+    { name: 'صوت نضيف (MP3)', steps: [{ toolId: 'extract', opts: { fmt: 'mp3', bitrate: '192k' } }, { toolId: 'denoise', opts: { fmt: 'mp3' } }, { toolId: 'loud', opts: { lufs: '-16', fmt: 'mp3' } }] },
+    { name: 'ريلز جاهز', steps: [{ toolId: 'lcut', opts: { mode: 'precise' } }, { toolId: 'resize', opts: { w: 1080, crf: '23' } }, { toolId: 'compress', opts: { q: 'high', maxH: '1080' } }] },
+    { name: 'صور أخف للويب', steps: [{ toolId: 'webp', opts: { fmt: 'webp', q: '80', maxW: '1280' } }] }
+  ];
+  let recipes = [], draft = [], running = false;
+  const $ = id => document.getElementById(id);
+  const CHAINABLE = () => TOOLS.filter(t => !t.custom && !t.noFile && !t.second && ['video', 'audio', 'image', 'av'].indexOf(t.kind) >= 0);
+  const toolOf = id => TOOLS.find(t => t.id === id);
+  function load() {
+    const st = WS.state();
+    if (st.recipes && st.recipes.length) recipes = st.recipes;
+    else {
+      try { const old = JSON.parse(localStorage.getItem(KEY) || 'null'); if (old && old.length) recipes = old; } catch (e) {}
+      if (!recipes.length) recipes = PRESETS.map((p2, i) => ({ id: 'r' + i, name: p2.name, steps: p2.steps, at: Date.now(), preset: true }));
+      save();
+    }
+  }
+  function save() {
+    const st = WS.state();
+    st.recipes = recipes;
+    st.recipesProject = st.curId || null;
+    WS.save();
+    try { localStorage.setItem(KEY, JSON.stringify(recipes)); } catch (e) {}
+  }
+  function defOpts(t) {
+    const o = {};
+    (t.opts || []).forEach(x => { o[x.key] = x.def; });
+    const sv = savedOpts(t.id);
+    if (sv) (t.opts || []).forEach(x => { if ((x.key in sv) && validOpt(x, sv[x.key])) o[x.key] = sv[x.key]; });
+    return o;
+  }
+  function makeCtx(file, opts, onProg) {
+    const ctx = {
+      file: file, files: [file], meta: null, second: null,
+      opt: k => opts[k],
+      canceled: () => false,
+      setAction: () => {}, setCancelLabel: () => {},
+      stopped: () => new Promise(() => {}),
+      indeterminate: () => {},
+      progress: (p, label) => onProg(p, label),
+      status: () => {},
+      setResult: () => {},
+      trackUrl: u => u,
+      download: (name, blob) => { ctx.last = { name: name, blob: blob }; return el('span'); },
+      player: () => el('span'),
+      pill: () => el('span'),
+      buf: async () => await file.arrayBuffer(),
+      ffJob: (o) => ffJob(ctx, o),
+      ffClean: ffClean
+    };
+    return ctx;
+  }
+  async function runSteps(recipe, file, hooks) {
+    let cur = file;
+    for (let i = 0; i < recipe.steps.length; i++) {
+      const step = recipe.steps[i];
+      const t = toolOf(step.toolId);
+      if (hooks.onStepStart) hooks.onStepStart(i, t ? t.title : step.toolId);
+      if (!t) { hooks.onStepEnd(i, false, 'الأداة مش موجودة'); return { ok: false, at: i, msg: 'الأداة مش موجودة', file: cur }; }
+      const opts = Object.assign({}, defOpts(t), step.opts || {});
+      const ctx = makeCtx(cur, opts, (p) => { if (hooks.onProg) hooks.onProg(i, p || 0); });
+      try {
+        ctx.meta = await probeMeta(cur);
+        await t.run(ctx);
+        if (!ctx.last || !ctx.last.blob) throw new Error('الخطوة مطلعتش ملف');
+        const nm = ctx.last.name || (t.id + '.out');
+        cur = new File([ctx.last.blob], nm, { type: ctx.last.blob.type || cur.type });
+        hooks.onStepEnd(i, true, nm + ' · ' + Math.round(ctx.last.blob.size / 1024) + ' كيلو');
+      } catch (e) {
+        const msg = (e && e.message) || String(e);
+        hooks.onStepEnd(i, false, msg);
+        return { ok: false, at: i, msg: msg, tool: t.title, file: cur };
+      }
+    }
+    return { ok: true, file: cur };
+  }
+  function render() {
+    const box = $('wsAuto');
+    if (!box) return;
+    box.innerHTML = '';
+    const s1 = el('div', 'wssec');
+    s1.appendChild(el('h3', null, 'ابني وصفة'));
+    s1.appendChild(el('div', 'mt', 'كل خطوة بتاخد ناتج اللي قبلها. الإعدادات بتيجي من آخر إعدادات استخدمتها للأداة.'));
+    const row = el('div', 'wsrow');
+    const sel = document.createElement('select');
+    sel.className = 'wsin';
+    CHAINABLE().forEach(t => { const o = document.createElement('option'); o.value = t.id; o.textContent = t.n + '. ' + t.title; sel.appendChild(o); });
+    const add = el('button', 'btn sm', 'أضف خطوة');
+    add.onclick = () => { draft.push({ toolId: sel.value }); render(); };
+    row.appendChild(sel); row.appendChild(add);
+    s1.appendChild(row);
+    if (draft.length) {
+      const l = el('div', 'wslist');
+      draft.forEach((st2, i) => {
+        const t = toolOf(st2.toolId);
+        const it = el('div', 'wsitem');
+        it.appendChild(el('span', 'nm', (i + 1) + '. ' + (t ? t.title : st2.toolId)));
+        const bx = el('span', 'wsrow');
+        const up = el('button', 'btn sm', '↑');
+        up.onclick = () => { if (i > 0) { const x = draft[i - 1]; draft[i - 1] = draft[i]; draft[i] = x; render(); } };
+        const rm = el('button', 'btn sm', '✕');
+        rm.onclick = () => { draft.splice(i, 1); render(); };
+        bx.appendChild(up); bx.appendChild(rm);
+        it.appendChild(bx);
+        it.appendChild(el('span', 'mt', ''));
+        l.appendChild(it);
+      });
+      s1.appendChild(l);
+      const row2 = el('div', 'wsrow');
+      const nm = document.createElement('input');
+      nm.className = 'wsin'; nm.placeholder = 'اسم الوصفة (مثال: صوت نضيف MP3)';
+      const sv = el('button', 'btn sm go', 'احفظ الوصفة');
+      sv.onclick = () => {
+        if (!draft.length) return;
+        recipes.unshift({ id: 'r' + Date.now().toString(36), name: nm.value.trim() || ('وصفة ' + (recipes.length + 1)), steps: JSON.parse(JSON.stringify(draft)), at: Date.now() });
+        draft = []; save(); render();
+      };
+      row2.appendChild(nm); row2.appendChild(sv);
+      s1.appendChild(row2);
+    } else s1.appendChild(el('div', 'wsempty', 'مفيش خطوات لسه — أضف خطوة من القايمة فوق.'));
+    box.appendChild(s1);
+
+    const s2 = el('div', 'wssec');
+    s2.appendChild(el('h3', null, 'الوصفات'));
+    const l2 = el('div', 'wslist');
+    recipes.forEach(r => {
+      const it = el('div', 'wsitem');
+      const nm2 = el('span', 'nm', (r.preset ? '⭐ ' : '') + r.name + ' · ' + r.steps.map(x => (toolOf(x.toolId) || {}).title || x.toolId).join(' ← '));
+      nm2.title = nm2.textContent;
+      it.appendChild(nm2);
+      const bx = el('span', 'wsrow');
+      const run1 = el('button', 'btn sm go', 'ملف واحد');
+      run1.onclick = () => pickFiles(r, false);
+      const runB = el('button', 'btn sm', 'دفعة');
+      runB.onclick = () => pickFiles(r, true);
+      const dl = el('button', 'btn sm', '✕');
+      dl.onclick = () => { if (dl.dataset.c === '1') { recipes = recipes.filter(x => x.id !== r.id); save(); render(); } else { dl.dataset.c = '1'; dl.textContent = 'تأكيد؟'; } };
+      bx.appendChild(run1); bx.appendChild(runB); bx.appendChild(dl);
+      it.appendChild(bx);
+      it.appendChild(el('span', 'mt', r.steps.length + ' خطوة'));
+      l2.appendChild(it);
+    });
+    s2.appendChild(l2);
+    box.appendChild(s2);
+
+    const s3 = el('div', 'wssec');
+    s3.appendChild(el('h3', null, 'التشغيل'));
+    const out = el('div', 'wslist');
+    out.id = 'wsAutoOut';
+    out.appendChild(el('div', 'wsempty', 'اختار وصفة وشغّلها على ملف أو دفعة.'));
+    s3.appendChild(out);
+    box.appendChild(s3);
+  }
+  function pickFiles(recipe, batch) {
+    if (running) return;
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.multiple = !!batch;
+    inp.accept = 'video/*,audio/*,image/*,.mp4,.mov,.mkv,.webm,.mp3,.wav,.m4a,.png,.jpg,.jpeg';
+    inp.style.display = 'none';
+    document.body.appendChild(inp);
+    inp.onchange = () => {
+      const files = Array.from(inp.files || []).slice(0, batch ? 20 : 1);
+      if (files.length) start(recipe, files);
+      setTimeout(() => { try { inp.remove(); } catch (e) {} }, 500);
+    };
+    inp.click();
+  }
+  async function start(recipe, files) {
+    if (running) return;
+    running = true;
+    const out = $('wsAutoOut');
+    out.innerHTML = '';
+    const head = el('div', 'wsitem');
+    head.appendChild(el('span', 'nm', recipe.name + ' · ' + files.length + ' ملف'));
+    const overall = el('span', 'mt', 'شغال…');
+    head.appendChild(overall); head.appendChild(el('span', 'mt', ''));
+    out.appendChild(head);
+    let done = 0, ok = 0;
+    const results = [];
+    for (const f of files) {
+      const fRow = el('div', 'wsitem');
+      const nm = el('span', 'nm', f.name);
+      const stt = el('span', 'mt', 'شغال…');
+      fRow.appendChild(nm); fRow.appendChild(stt); fRow.appendChild(el('span', 'mt', ''));
+      out.appendChild(fRow);
+      const stepRows = recipe.steps.map((st2, i) => {
+        const r2 = el('div', 'wsitem');
+        const t = toolOf(st2.toolId);
+        const nmS = el('span', 'nm', '   ↳ ' + (i + 1) + '. ' + (t ? t.title : st2.toolId));
+        const stS = el('span', 'mt', 'منتظر');
+        r2.appendChild(nmS); r2.appendChild(stS); r2.appendChild(el('span', 'mt', ''));
+        out.appendChild(r2);
+        return { el: r2, st: stS };
+      });
+      const t0 = Date.now();
+      const res = await runSteps(recipe, f, {
+        onStepStart: (i, title) => { stepRows[i].st.textContent = 'شغال…'; },
+        onProg: (i, p) => { stepRows[i].st.textContent = Math.round(p) + '%'; },
+        onStepEnd: (i, good, text) => { stepRows[i].st.textContent = (good ? '✓ ' : '✗ ') + text; stepRows[i].st.style.color = good ? '' : 'var(--err)'; }
+      });
+      done++;
+      overall.textContent = done + '/' + files.length;
+      const ms = Date.now() - t0;
+      if (res.ok && res.file) {
+        ok++;
+        stt.textContent = 'خلص · ' + (ms / 1000).toFixed(1) + ' ث';
+        const a = document.createElement('a');
+        a.className = 'dl';
+        a.textContent = '⬇ ' + res.file.name + ' · ' + Math.round(res.file.size / 1024) + ' كيلو';
+        a.href = URL.createObjectURL(res.file);
+        a.download = res.file.name;
+        fRow.appendChild(a);
+        results.push({ file: f.name, out: res.file });
+        WS.addOutput(res.file.name, res.file.size, 'أتمتة: ' + recipe.name);
+      } else {
+        stt.textContent = 'وقف عند خطوة ' + ((res.at || 0) + 1) + ' (' + (res.tool || '') + '): ' + res.msg;
+        stt.style.color = 'var(--err)';
+      }
+      const qid = WS.qStart({ id: 'auto', title: 'أتمتة: ' + recipe.name }, f);
+      WS.qEnd(qid, res.ok, res.file ? res.file.size : 0);
+    }
+    overall.textContent = 'خلص: ' + ok + ' من ' + files.length;
+    if (results.length > 1) {
+      const zipB = el('button', 'btn sm', 'نزّل الكل ZIP');
+      zipB.onclick = async () => {
+        const files2 = [];
+        for (const r2 of results) files2.push({ name: r2.out.name, data: new Uint8Array(await r2.out.arrayBuffer()) });
+        const blob = makeZip(files2);
+        const a = el('a', 'dl', '⬇ ZIP · ' + files2.length + ' ملف · ' + Math.round(blob.size / 1024) + ' كيلو');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'recipe-' + Date.now().toString(36) + '.zip';
+        out.appendChild(a);
+        a.click();
+      };
+      out.appendChild(zipB);
+    }
+    running = false;
+  }
+  return { load: load, render: render };
+})();
 /* ============================== التشغيل ============================== */
 let currentCat = 'all';
 const CATS = [{ k: 'all', t: 'الكل' }, { k: 'video', t: 'فيديو' }, { k: 'audio', t: 'صوت' }, { k: 'image', t: 'صور' }, { k: 'icons', t: 'أيقونات' }];
@@ -4328,6 +4577,7 @@ function markActiveTool() {
 }
 
 renderAll();
+AUTO.load();
 WS.load();
 showView('dash');
 document.getElementById('wsNewBtn').onclick = () => { WS.newProject(); showView('projects'); };
