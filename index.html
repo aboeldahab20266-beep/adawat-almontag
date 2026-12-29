@@ -291,6 +291,26 @@ body.view-tools #toolbar{display:block !important}
 .wsitem .dot.err{background:var(--err)}
 .wsempty{font-size:12.5px;color:var(--dim2);padding:6px 2px}
 .wsin{font:inherit;font-size:13px;background:var(--panel2);color:var(--txt);border:1px solid var(--line2);border-radius:8px;padding:7px 10px;min-width:200px}
+
+/* ===== مكتبة الأنيميشن ===== */
+#tool-anim .anwrap{display:flex;flex-direction:column;gap:10px}
+#tool-anim .anbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#tool-anim .anlb{font-size:12px;color:var(--dim)}
+#tool-anim .anchips{display:flex;flex-wrap:wrap;gap:6px}
+#tool-anim .anmain{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:12px;align-items:start}
+@media (max-width:980px){#tool-anim .anmain{grid-template-columns:minmax(0,1fr)}}
+#tool-anim .anstage{background:repeating-conic-gradient(#1a222a 0 25%,#141a20 0 50%) 0 0/24px 24px;border:1px solid var(--line);border-radius:12px;padding:10px;display:grid;place-items:center;min-height:320px}
+#tool-anim #an-cv{max-width:100%;max-height:460px;width:auto;height:auto;border-radius:8px}
+#tool-anim .anctl{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:9px}
+#tool-anim .angrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#tool-anim .anl{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--dim)}
+#tool-anim .anl b{color:var(--txt);font-weight:700}
+#tool-anim .anl input[type=range]{accent-color:var(--acc)}
+#tool-anim .anl input:not([type=range]),#tool-anim .anl select{font:inherit;font-size:12px;background:var(--panel2);color:var(--txt);border:1px solid var(--line2);border-radius:7px;padding:5px 7px}
+#tool-anim .anrow{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+#tool-anim .anae{width:100%;height:96px;direction:ltr;font-size:11px;background:var(--panel2);color:var(--txt);border:1px solid var(--line2);border-radius:8px;padding:7px}
+#tool-anim .anmsg{font-size:12px;color:var(--acc);margin:0;min-height:16px}
+#tool-anim input[type=color]{width:46px;height:28px;padding:2px;background:var(--panel2);border:1px solid var(--line2);border-radius:6px}
 </style>
 </head>
 <body>
@@ -878,6 +898,12 @@ function openTool(id) {
   if (!t || !card) return;
   if (VIEW.current !== 'home') closeTool();
   VIEW.current = id;
+  try {
+    Object.keys(WS_VIEWS).forEach(k => {
+      const n = document.getElementById(WS_VIEWS[k]);
+      if (n) { n.hidden = true; n.classList.remove('on'); n.style.display = 'none'; }
+    });
+  } catch (e) {}
   VIEW.ph = document.createComment('ph-' + id);
   card.parentNode.insertBefore(VIEW.ph, card);
   $('#toolMain').appendChild(card);
@@ -3293,6 +3319,21 @@ TOOLS.push({
 });
 
 
+
+/* ---------- خط عربي مضمّن للرسم على الكانفس ---------- */
+const AR_FONT_URL = 'https://cdn.jsdelivr.net/gh/googlefonts/noto-fonts@main/hinted/ttf/NotoKufiArabic/NotoKufiArabic-Bold.ttf';
+const AR_STACK = 'AnimArabic,"Noto Kufi Arabic","Segoe UI",Tahoma,sans-serif';
+let AR_READY = false;
+const arFontP = (async () => {
+  try {
+    const f = new FontFace('AnimArabic', 'url(' + AR_FONT_URL + ')', { weight: '800', style: 'normal' });
+    await f.load();
+    document.fonts.add(f);
+    AR_READY = true;
+  } catch (e) { AR_READY = false; }
+  return AR_READY;
+})();
+
 /* ============================== 17) الثمبنيل ============================== */
 const TH = (() => {
   const SIZES = { '1280x720': [1280, 720], '1080x1920': [1080, 1920], '1080x1080': [1080, 1080] };
@@ -3321,7 +3362,7 @@ const TH = (() => {
     } else {
       g.fillStyle = '#16232c'; g.fillRect(0, 0, W, H);
       g.fillStyle = '#2b3f4c';
-      g.font = '600 ' + Math.round(W * 0.03) + 'px system-ui,Tahoma,sans-serif';
+      g.font = '600 ' + Math.round(W * 0.03) + 'px ' + AR_STACK;
       g.textAlign = 'center';
       g.fillText('اختار فيديو أو صورة الأول', W / 2, H / 2);
     }
@@ -3335,7 +3376,7 @@ const TH = (() => {
     const lh = fs * 1.75;
     const top = cy - (lines.length - 1) * lh * 0.5;
     if (st.bar > 0 && lines.length) {
-      const maxw = Math.max.apply(null, lines.map(l => { g.font = l.weight + ' ' + l.size + 'px system-ui,Tahoma,sans-serif'; return g.measureText(l.t).width; }));
+      const maxw = Math.max.apply(null, lines.map(l => { g.font = l.weight + ' ' + l.size + 'px ' + AR_STACK; return g.measureText(l.t).width; }));
       const padX = fs * 0.5, padY = fs * 0.42;
       const bh = lh * lines.length + padY * 2 - fs * 0.55;
       g.fillStyle = 'rgba(0,0,0,' + (st.bar / 100) + ')';
@@ -3346,7 +3387,7 @@ const TH = (() => {
       g.closePath(); g.fill();
     }
     lines.forEach((l, i) => {
-      g.font = l.weight + ' ' + l.size + 'px system-ui,Tahoma,sans-serif';
+      g.font = l.weight + ' ' + l.size + 'px ' + AR_STACK;
       const y = top + i * lh;
       if (st.shadow) { g.shadowColor = 'rgba(0,0,0,.65)'; g.shadowBlur = Math.round(fs * 0.18); g.shadowOffsetY = Math.round(fs * 0.05); }
       if (st.stroke > 0) { g.lineWidth = st.stroke * W / 1280; g.strokeStyle = 'rgba(0,0,0,.85)'; g.lineJoin = 'round'; g.strokeText(l.t, cx, y); }
@@ -3425,6 +3466,7 @@ const TH = (() => {
         </div>
       </div>`;
     cv = $('cv');
+    arFontP.then(ok => { draw(); if (!ok) say('الخط العربي مش اتحمّل (محتاج نت أول مرة) — النص ممكن يظهر متقطع.'); });
     const setv = (k, v) => { st[k] = v; draw(); };
     $('pick').onclick = () => $('file').click();
     $('file').onchange = e => { const f = e.target.files[0]; if (f) loadFile(f); e.target.value = ''; };
@@ -4629,9 +4671,322 @@ const EXPORT = (() => {
   return { render: render };
 })();
 
+
+/* ============================== 21) مكتبة الأنيميشن ============================== */
+const ANIM = (() => {
+  const SIZES = { '1080x1080': [1080, 1080], '1080x1920': [1080, 1920], '1920x1080': [1920, 1080] };
+  const EASE = {
+    linear: p => p,
+    out: p => 1 - Math.pow(1 - p, 3),
+    inout: p => p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2,
+    back: p => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2); }
+  };
+  const PRESETS = [
+    { id: 'fade', name: 'ظهور تدريجي', tip: 'opacity', fx: (g, p, W, H) => { g.globalAlpha = p; } },
+    { id: 'up', name: 'انزلاق من أسفل', tip: 'position', fx: (g, p, W, H) => { g.globalAlpha = Math.min(1, p * 1.6); g.translate(0, (1 - p) * H * 0.1); } },
+    { id: 'right', name: 'انزلاق من اليمين', tip: 'position', fx: (g, p, W, H) => { g.globalAlpha = Math.min(1, p * 1.6); g.translate((1 - p) * W * 0.1, 0); } },
+    { id: 'zoom', name: 'تكبير من الصفر', tip: 'scale', fx: (g, p) => { const s2 = 0.15 + p * 0.85; g.scale(s2, s2); g.globalAlpha = Math.min(1, p * 2); } },
+    { id: 'rotate', name: 'دوران', tip: 'rotation', fx: (g, p) => { g.rotate((1 - p) * -Math.PI / 2); g.globalAlpha = Math.min(1, p * 1.6); } },
+    { id: 'pulse', name: 'نبض', tip: 'scale', fx: (g, p) => { const s2 = 1 + Math.sin(p * Math.PI * 2) * 0.14; g.scale(s2, s2); } },
+    { id: 'type', name: 'كتابة حرف حرف', tip: 'text', fx: (g, p) => { g.globalAlpha = 1; } },
+    { id: 'shake', name: 'اهتزاز', tip: 'position', fx: (g, p) => { const d = (1 - p) * 12; g.translate(Math.sin(p * 61) * d, Math.cos(p * 47) * d); } },
+    { id: 'icon', name: 'تحريك أيقونة', tip: 'rotation', fx: (g, p) => { g.rotate(Math.sin(p * Math.PI * 2) * 0.22); const s2 = 1 + Math.sin(p * Math.PI * 2) * 0.06; g.scale(s2, s2); } }
+  ];
+  const KEY = 'anim-custom-presets';
+  let root = null, cv = null, g = null, img = null, raf = 0, playing = false, t0 = 0, curT = 0, busy = false;
+  let st = { preset: 'fade', dur: 1.4, delay: 0.2, ease: 'out', color: '#ffffff', size: 120, x: 0.5, y: 0.5, size2: '1080x1080', fps: 30, bg: 'green', content: 'text', text: 'عنوان متحرك', custom: [] };
+  const $ = id => root && root.querySelector('#an-' + id);
+  const say = t => { const m = $('msg'); if (m) m.textContent = t; };
+  const presetOf = id => PRESETS.concat(st.custom).find(p => p.id === id) || PRESETS[0];
+  function loadCustom() { try { st.custom = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { st.custom = []; } }
+  function saveCustom() { try { localStorage.setItem(KEY, JSON.stringify(st.custom)); } catch (e) {} }
+  function dims() { return SIZES[st.size2] || SIZES['1080x1080']; }
+  const bgColor = () => st.bg === 'green' ? '#00FF00' : st.bg === 'black' ? '#000000' : st.bg === 'white' ? '#ffffff' : null;
+
+  function drawAt(t) {
+    if (!cv) return;
+    const d = dims(), W = d[0], H = d[1];
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    g = cv.getContext('2d');
+    const FONT = '800 %px ' + AR_STACK;
+    const bg = bgColor();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, W, H);
+    if (bg) { g.fillStyle = bg; g.fillRect(0, 0, W, H); }
+    const pr = presetOf(st.preset);
+    const total = st.delay + st.dur;
+    const raw = Math.max(0, Math.min(1, (t - st.delay) / (st.dur || 1)));
+    const p = EASE[st.ease] ? Math.max(0, Math.min(1.15, EASE[st.ease](raw))) : raw;
+    let cx = st.x * W, cy = st.y * H;
+    const margin = Math.min(W, H) * 0.09;
+    if (st.content === 'text') {
+      g.font = FONT.replace('%', String(Math.max(8, Math.round(st.size * W / 1080))));
+      const tw = Math.min(g.measureText(st.text).width, W * 0.84);
+      const half = tw / 2;
+      const hh = Math.max(20, st.size * W / 1080) * 0.62;
+      cx = Math.max(margin + half, Math.min(W - margin - half, cx));
+      cy = Math.max(margin + hh, Math.min(H - margin - hh, cy));
+    }
+    g.save();
+    g.translate(cx, cy);
+    if (raw > 0) pr.fx(g, p, W, H);
+    let fs = st.size * W / 1080;
+    const setFont = (v) => { g.font = FONT.replace('%', String(Math.max(8, Math.round(v)))); };
+    if (st.content === 'text') {
+      setFont(fs);
+      if (g.letterSpacing !== undefined) g.letterSpacing = '0px';
+      const tw = g.measureText(st.text).width;
+      const maxW = W * 0.84;
+      if (tw > maxW) { fs = fs * maxW / tw; setFont(fs); }
+      g.fillStyle = st.color;
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.direction = 'rtl';
+      if (pr.id === 'type') {
+        const w2 = g.measureText(st.text).width;
+        g.save();
+        g.beginPath();
+        g.rect(-w2 / 2 + w2 * (1 - raw), -fs * 1.4, w2 * raw + 2, fs * 2.8);
+        g.clip();
+        g.fillText(st.text, 0, 0);
+        g.restore();
+      } else {
+        g.fillText(st.text, 0, 0);
+      }
+    } else if (img) {
+      const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+      const box = Math.min(fs * 3, Math.min(W, H) * 0.6);
+      const sc = Math.min(box / iw, box / ih);
+      g.drawImage(img, -iw * sc / 2, -ih * sc / 2, iw * sc, ih * sc);
+    } else {
+      g.fillStyle = st.color;
+      g.font = '700 ' + (fs * 0.4) + 'px system-ui,Tahoma,sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('حمّل صورة أو SVG', 0, 0);
+    }
+    g.restore();
+    if (t >= total) { playing = false; const b = $('play'); if (b) b.textContent = '▶'; }
+    const sl = $('t'); if (sl) sl.value = String(Math.min(t, total));
+    const tt = $('time'); if (tt) tt.textContent = t.toFixed(2) + ' / ' + total.toFixed(2) + ' ث';
+  }
+  function loop() {
+    if (!playing) return;
+    const t = (performance.now() - t0) / 1000;
+    curT = t;
+    drawAt(t);
+    raf = requestAnimationFrame(loop);
+  }
+  function play() {
+    const total = st.delay + st.dur;
+    if (curT >= total) curT = 0;
+    playing = true;
+    t0 = performance.now() - curT * 1000;
+    const b = $('play'); if (b) b.textContent = '⏸';
+    cancelAnimationFrame(raf);
+    loop();
+  }
+  function stop() { playing = false; cancelAnimationFrame(raf); const b = $('play'); if (b) b.textContent = '▶'; }
+  function aeExpr() {
+    const pr = presetOf(st.preset), d = st.dur, del = st.delay, dist = Math.round(st.size * 2);
+    const head = '// قالب: ' + pr.name + ' — ألصق الكود في خاصية ' + pr.tip + '\nvar d = ' + d + ', del = ' + del + ', dist = ' + dist + ';\nvar t = Math.max(0, time - del);\nvar p = Math.min(1, t / d);\nvar e = 1 - Math.pow(1 - p, 3);\n';
+    const map = {
+      fade: 'value;\nvar o = e; // استخدم السطر ده في خاصية Opacity\n[o * 100]',
+      up: 'value + [0, (1 - e) * dist];',
+      right: 'value + [(1 - e) * dist, 0];',
+      zoom: 'var s = 15 + e * 85;\n[s, s]; // في خاصية Scale',
+      rotate: 'var a = (1 - e) * -90;\n[a]; // في خاصية Rotation',
+      pulse: 'var s = 100 + Math.sin(p * Math.PI * 2) * 14;\n[s, s];',
+      type: 'value; // للكتابة حرف حرف استخدم Animator على Source Text',
+      shake: 'value + [Math.sin(p * 61) * (1 - e) * dist * 0.05, Math.cos(p * 47) * (1 - e) * dist * 0.05];',
+      icon: 'var a = Math.sin(p * Math.PI * 2) * 12;\n[a];'
+    };
+    return head + (map[pr.id] || 'value;');
+  }
+  function frames() { return Math.max(2, Math.round((st.delay + st.dur) * st.fps)); }
+  function framePng(i, total) {
+    drawAt((i / (total - 1)) * (st.delay + st.dur));
+    return new Promise(res => cv.toBlob(b => res(b), 'image/png'));
+  }
+  async function exportPngZip() {
+    const total = frames();
+    const files = [];
+    for (let i = 0; i < total; i++) {
+      const blob = await framePng(i, total);
+      files.push({ name: 'frame-' + String(i).padStart(4, '0') + '.png', data: new Uint8Array(await blob.arrayBuffer()) });
+      say('بيرسم إطار ' + (i + 1) + ' من ' + total + '…');
+    }
+    const zip = makeZip(files);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(zip);
+    a.download = 'anim-' + st.preset + '-' + total + 'f.zip';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 6000);
+    say('اتنزّل ' + total + ' إطار PNG في ZIP (' + Math.round(zip.size / 1024) + ' كيلو).');
+  }
+  async function exportMp4() {
+    const total = frames();
+    const d = dims();
+    say('بيجهّز المحرك…');
+    await ensureFfmpeg((p) => say('بيجهّز المحرك ' + Math.round(p) + '%'));
+    const names = [];
+    for (let i = 0; i < total; i++) {
+      const blob = await framePng(i, total);
+      const nm = '/f' + String(i).padStart(4, '0') + '.png';
+      const buf = await blob.arrayBuffer();
+      await ff.call('write', { path: nm, buf: buf }, [buf]);
+      names.push(nm);
+      say('بيكتب إطار ' + (i + 1) + ' من ' + total + '…');
+    }
+    ff.logs = [];
+    const r = await ff.call('exec', { args: ['-hide_banner', '-y', '-framerate', String(st.fps), '-i', '/f%04d.png', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', '/anim.mp4'] });
+    if (r.ret !== 0) {
+      await ffClean(names.concat(['/anim.mp4']));
+      throw new Error('الترميز فشل' + (lastError() ? ': ' + lastError() : ''));
+    }
+    const out = await ff.call('read', { path: '/anim.mp4' });
+    await ffClean(names.concat(['/anim.mp4']));
+    const blob = new Blob([out], { type: 'video/mp4' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'anim-' + st.preset + '-' + d[0] + 'x' + d[1] + '.mp4';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 6000);
+    if (OUTPICK.ready()) OUTPICK.save('anim-' + st.preset + '.mp4', blob, 'anim');
+    WS.addOutput('anim-' + st.preset + '.mp4', blob.size, 'أنيميشن');
+    say('اتصدّر MP4 · ' + d[0] + '×' + d[1] + ' · ' + st.fps + 'fps · ' + Math.round(blob.size / 1024) + ' كيلو.');
+  }
+  function renderPresets() {
+    const box = $('presets');
+    if (!box) return;
+    box.textContent = '';
+    PRESETS.concat(st.custom).forEach(p2 => {
+      const b = el('button', 'chip' + (p2.id === st.preset ? ' on' : ''), p2.name);
+      b.onclick = () => { st.preset = p2.id; renderPresets(); play(); };
+      box.appendChild(b);
+    });
+  }
+  function bind() {
+    const set = (k, v) => { st[k] = v; if (!playing) drawAt(Math.min(curT, st.delay + st.dur)); };
+    $('text').oninput = e => set('text', e.target.value);
+    $('dur').oninput = e => { set('dur', +e.target.value); $('durv').textContent = (+e.target.value).toFixed(1) + ' ث'; };
+    $('delay').oninput = e => { set('delay', +e.target.value); $('delayv').textContent = (+e.target.value).toFixed(1) + ' ث'; };
+    $('size').oninput = e => { set('size', +e.target.value); $('sizev').textContent = e.target.value + 'px'; };
+    $('color').oninput = e => set('color', e.target.value);
+    $('x').oninput = e => set('x', +e.target.value);
+    $('y').oninput = e => set('y', +e.target.value);
+    $('ease').onchange = e => set('ease', e.target.value);
+    $('size2').onchange = e => { set('size2', e.target.value); drawAt(curT); };
+    $('fps').onchange = e => set('fps', +e.target.value);
+    $('bg').onchange = e => { set('bg', e.target.value); drawAt(curT); };
+    $('play').onclick = () => playing ? stop() : play();
+    $('t').oninput = e => { stop(); curT = +e.target.value; drawAt(curT); };
+    $('fileimg').onchange = e => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const u = URL.createObjectURL(f);
+      const im = new Image();
+      im.onload = () => { img = im; st.content = 'img'; drawAt(curT); say('اتحمّلت الصورة — جرب القوالب.'); };
+      im.src = u;
+      e.target.value = '';
+    };
+    $('svgfile').onchange = async e => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const txt = await f.text();
+      const clean = (typeof IW !== 'undefined' && IW && typeof window.__iwClean === 'function') ? window.__iwClean(txt) : txt;
+      const u = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(clean);
+      const im = new Image();
+      im.onload = () => { img = im; st.content = 'img'; drawAt(curT); say('اتحمّلت الأيقونة — جرب القوالب.'); };
+      im.onerror = () => say('ملف SVG مش صالح.');
+      im.src = u;
+      e.target.value = '';
+    };
+    $('png').onclick = async () => { if (busy) return; busy = true; try { await exportPngZip(); } catch (e) { say('فشل: ' + e.message); } busy = false; };
+    $('mp4').onclick = async () => { if (busy) return; busy = true; try { await exportMp4(); } catch (e) { say('فشل: ' + e.message); } busy = false; };
+    $('ae').onclick = () => { const t = aeExpr(); $('aebox').value = t; navigator.clipboard.writeText(t).then(() => say('اتنسخ كود After Effects.')).catch(() => say('الكود في الصندوق تحت — انسخه يدوي.')); };
+    $('savepreset').onclick = () => {
+      const nm = prompt('اسم القالب الخاص:');
+      if (!nm) return;
+      const cp = JSON.parse(JSON.stringify(Object.assign({}, st, { custom: undefined })));
+      cp.id = 'c' + Date.now().toString(36);
+      cp.name = nm;
+      st.custom.push(cp);
+      saveCustom();
+      renderPresets();
+      say('اتحفظ القالب الخاص «' + nm + '».');
+    };
+  }
+  function mount(container) {
+    root = container; root.id = 'tool-anim';
+    loadCustom();
+    root.innerHTML = `
+      <div class="anwrap">
+        <div class="anbar"><span class="anlb">القوالب</span><div id="an-presets" class="anchips"></div>
+          <button class="btn sm" id="an-savepreset">احفظ القالب الحالي</button></div>
+        <div class="anmain">
+          <div class="anstage"><canvas id="an-cv"></canvas></div>
+          <div class="anctl">
+            <label class="anl">النص<input id="an-text" value="عنوان متحرك"></label>
+            <div class="anrow">
+              <button class="btn sm" id="an-play">▶</button>
+              <span class="anlb" id="an-time">0.00 / 1.60 ث</span>
+              <input type="range" id="an-t" min="0" max="2" step="0.02" value="0">
+            </div>
+            <div class="angrid">
+              <label class="anl">المدة <b id="an-durv">1.4 ث</b><input type="range" id="an-dur" min="0.2" max="4" step="0.1" value="1.4"></label>
+              <label class="anl">التأخير <b id="an-delayv">0.2 ث</b><input type="range" id="an-delay" min="0" max="2" step="0.1" value="0.2"></label>
+              <label class="anl">الحجم <b id="an-sizev">120px</b><input type="range" id="an-size" min="40" max="260" step="4" value="120"></label>
+              <label class="anl">اللون<input type="color" id="an-color" value="#ffffff"></label>
+              <label class="anl">الموضع أفقي<input type="range" id="an-x" min="0.1" max="0.9" step="0.02" value="0.5"></label>
+              <label class="anl">الموضع رأسي<input type="range" id="an-y" min="0.1" max="0.9" step="0.02" value="0.5"></label>
+              <label class="anl">منحنى الحركة<select id="an-ease"><option value="out">خروج ناعم</option><option value="inout">داخل وخارج</option><option value="back">ارتداد</option><option value="linear">خطي</option></select></label>
+            </div>
+            <div class="anrow">
+              <button class="btn sm" id="an-imgsv">حمّل صورة أو SVG</button>
+              <input type="file" id="an-fileimg" accept="image/*" hidden>
+              <input type="file" id="an-svgfile" accept=".svg,image/svg+xml" hidden>
+              <button class="btn sm" id="an-picksvg">حمّل أيقونة SVG</button>
+            </div>
+            <div class="angrid">
+              <label class="anl">المقاس<select id="an-size2"><option value="1080x1080">1080×1080</option><option value="1080x1920">1080×1920</option><option value="1920x1080">1920×1080</option></select></label>
+              <label class="anl">معدل الإطارات<select id="an-fps"><option>24</option><option selected>30</option><option>25</option><option>60</option></select></label>
+              <label class="anl">الخلفية<select id="an-bg"><option value="green">كروما خضراء</option><option value="black">أسود</option><option value="white">أبيض</option><option value="clear">شفاف</option></select></label>
+            </div>
+            <div class="anrow">
+              <button class="btn sm go" id="an-mp4">نزّل MP4</button>
+              <button class="btn sm" id="an-png">نزّل PNG sequence (ZIP)</button>
+              <button class="btn sm" id="an-ae">كود After Effects</button>
+            </div>
+            <textarea id="an-aebox" class="anae" readonly placeholder="كود تعبير After Effects هيظهر هنا"></textarea>
+            <p id="an-msg" class="anmsg">اختار قالب، عدّل النص والإعدادات، وشوف المعاينة، وبعدها صدّر.</p>
+          </div>
+        </div>
+      </div>`;
+    cv = $('cv');
+    renderPresets();
+    bind();
+    $('imgsv').onclick = () => $('fileimg').click();
+    $('picksvg').onclick = () => $('svgfile').click();
+    drawAt(0);
+    play();
+    arFontP.then(ok => { if (ok) drawAt(curT); else say('الخط العربي مش اتحمّل (محتاج نت أول مرة) — النص ممكن يظهر متقطع.'); });
+  }
+  return { mount: mount, state: () => st, presets: () => PRESETS.concat(st.custom) };
+})();
+
+TOOLS.push({
+  id: 'anim', n: 21, cat: 'anim', kind: 'any', custom: true, noFile: true,
+  title: 'مكتبة الأنيميشن',
+  sub: 'قوالب حركة جاهزة · معاينة حية · تصدير MP4 أو PNG sequence أو كروما',
+  action: '',
+  advNote: 'القوالب دي بتتطبق على النص أو الأيقونة اللي في الاستوديو.',
+  opts: [
+    { key: 'ae', dis: true, adv: true, label: 'تصدير لبرنامج After Effects', reason: 'بينتج كود تعبير (expression) بيتلصق في AE — مش ملف مشروع. الأزرار في الشاشة.' }
+  ],
+  mount: (body) => { ANIM.mount(body); }
+});
+
 /* ============================== التشغيل ============================== */
 let currentCat = 'all';
-const CATS = [{ k: 'all', t: 'الكل' }, { k: 'video', t: 'فيديو' }, { k: 'audio', t: 'صوت' }, { k: 'image', t: 'صور' }, { k: 'icons', t: 'أيقونات' }];
+const CATS = [{ k: 'all', t: 'الكل' }, { k: 'video', t: 'فيديو' }, { k: 'audio', t: 'صوت' }, { k: 'image', t: 'صور' }, { k: 'anim', t: 'أنيميشن' }, { k: 'icons', t: 'أيقونات' }];
 
 function renderAll() {
   const grid = $('#grid');
@@ -4672,7 +5027,7 @@ function buildToolbar() {
 
 /* ============================== القائمة الجانبية ============================== */
 const ICONS = { icons: '🎨', extract: '🎧', compress: '📉', denoise: '🔇', bg: '🪄', cut: '✂️', convert: '🔄', loud: '🔊', silence: '🤫', thumb: '📸', webp: '🗂️', record: '⏺️', resize: '📐', speed: '⏩', audio2: '🎚️', info: 'ℹ️' };
-const SIDE_GROUPS = [['video', 'فيديو'], ['audio', 'صوت'], ['image', 'صور'], ['icons', 'أيقونات']];
+const SIDE_GROUPS = [['video', 'فيديو'], ['audio', 'صوت'], ['image', 'صور'], ['anim', 'أنيميشن'], ['icons', 'أيقونات']];
 
 function buildSidebar() {
   const list = $('#sideList');
