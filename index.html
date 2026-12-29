@@ -3989,7 +3989,8 @@ const WS = (() => {
       $('wsQueueBadge').textContent = running ? ('الطابور: ' + running + ' شغال') : (st.queue.length ? 'الطابور: ' + st.queue.length + ' عملية' : 'الطابور: فاضي');
       $('wsQueueBadge').className = 'badge' + (running ? ' live' : '');
     }
-    renderDash(); renderProjects(); renderQueue(); renderExport();
+    renderDash(); renderProjects(); renderQueue();
+    if (typeof EXPORT !== 'undefined') { try { EXPORT.render(); } catch (e) {} } else renderExport();
   }
   function renderDash() {
     const box = $('wsDash'); if (!box) return;
@@ -4145,6 +4146,7 @@ function showView(v) {
   if (sc) sc.classList.remove('show');
   if (v === 'settings') renderSettings();
   if (v === 'auto') AUTO.render();
+  if (v === 'export') EXPORT.render();
   window.scrollTo(0, 0);
 }
 function renderSettings() {
@@ -4426,6 +4428,207 @@ const AUTO = (() => {
   }
   return { load: load, render: render };
 })();
+
+/* ---------- مركز التصدير ---------- */
+const EXPORT = (() => {
+  const TPLS = [
+    { id: 'yt', name: 'يوتيوب 1080p', kind: 'video', note: '1080p · H.264 CRF 20 · صوت AAC 192k', a: { maxH: 1080, crf: '20', ab: '192k' } },
+    { id: 'reels', name: 'ريلز / شورتس', kind: 'video', note: '1080×1920 قص مركزي · CRF 23 · صوت 128k', a: { w: 1080, h: 1920, crf: '23', ab: '128k' } },
+    { id: 'wa', name: 'واتساب (حجم صغير)', kind: 'video', note: '720p · CRF 30 · صوت 96k', a: { maxH: 720, crf: '30', ab: '96k' } },
+    { id: 'ig', name: 'إنستجرام مربع', kind: 'video', note: '1080×1080 قص مركزي · CRF 23', a: { w: 1080, h: 1080, crf: '23', ab: '128k' } },
+    { id: 'aud', name: 'صوت للتحرير', kind: 'audio', note: 'WAV 48 kHz · ستيريو 16-bit', a: { fmt: 'wav' } }
+  ];
+  let cur = 'yt', jobs = [], running = false, stopAll = false;
+  const $ = id => document.getElementById(id);
+  const tpl = id => TPLS.find(t => t.id === id) || TPLS[0];
+  function ensureLog() { const st = WS.state(); if (!st.exportLog) st.exportLog = []; return st.exportLog; }
+  function summary(t) {
+    if (t.kind === 'audio') return 'هيتحوّل الصوت لـ WAV 48kHz ستيريو — الفيديو بيتشال.';
+    if (t.a.w && t.a.h) return 'هيتقص من النص لـ ' + t.a.w + '×' + t.a.h + ' بجودة CRF ' + t.a.crf + '، وصوت AAC ' + t.a.ab + '.';
+    return 'هينزل الارتفاع لـ ' + t.a.maxH + 'p (لو أعلى من كده)، CRF ' + t.a.crf + '، وصوت AAC ' + t.a.ab + '.';
+  }
+  function render() {
+    const box = $('wsExport');
+    if (!box) return;
+    box.innerHTML = '';
+    const s1 = el('div', 'wssec');
+    s1.appendChild(el('h3', null, 'قوالب التصدير'));
+    const cards = el('div', 'wscards');
+    TPLS.forEach(t => {
+      const c = el('div', 'wscard');
+      c.style.cursor = 'pointer';
+      if (t.id === cur) c.style.borderColor = 'var(--acc)';
+      c.appendChild(el('div', 'k', t.name));
+      c.appendChild(el('div', 'u', t.note));
+      c.onclick = () => { cur = t.id; render(); };
+      cards.appendChild(c);
+    });
+    s1.appendChild(cards);
+    s1.appendChild(el('div', 'mt', 'القالب المختار: ' + tpl(cur).name + ' — ' + summary(tpl(cur))));
+    const row = el('div', 'wsrow');
+    const b = el('button', 'btn sm go', 'اختار ملفات وصدّر');
+    b.onclick = pick;
+    row.appendChild(b);
+    s1.appendChild(row);
+    box.appendChild(s1);
+    const s2 = el('div', 'wssec');
+    s2.appendChild(el('h3', null, 'طابور التصدير'));
+    const list = el('div', 'wslist');
+    list.id = 'wsExportJobs';
+    if (!jobs.length) list.appendChild(el('div', 'wsempty', 'مفيش ملفات في طابور التصدير.'));
+    jobs.forEach(j => {
+      const it = el('div', 'wsitem');
+      const nm = el('span', 'nm', j.file.name + ' · ' + j.tpl.name);
+      const st = el('span', 'mt', j.status === 'run' ? ('شغال ' + Math.round(j.pct || 0) + '%') : j.status === 'ok' ? ('خلص · ' + Math.round(((j.out && j.out.blob) ? j.out.blob.size : 0) / 1024) + ' كيلو') : j.status === 'err' ? ('فشل: ' + (j.err || '')) : 'منتظر');
+      const bx = el('span', 'wsrow');
+      if (j.status === 'run') {
+        const c = el('button', 'btn sm', 'إلغاء');
+        c.onclick = () => { j.cancel = true; stopAll = true; if (ff.loaded || ff.worker) ff.kill(); };
+        bx.appendChild(c);
+      }
+      if (j.status === 'err') {
+        const r = el('button', 'btn sm', 'إعادة');
+        r.onclick = () => { j.status = 'wait'; j.err = ''; render(); run(); };
+        bx.appendChild(r);
+      }
+      if (j.out) {
+        const a = document.createElement('a');
+        a.className = 'dl';
+        a.textContent = '⬇ ' + Math.round(j.out.blob.size / 1024) + ' كيلو';
+        a.href = URL.createObjectURL(j.out.blob);
+        a.download = j.out.name;
+        bx.appendChild(a);
+      }
+      it.appendChild(nm); it.appendChild(st); it.appendChild(bx);
+      list.appendChild(it);
+    });
+    s2.appendChild(list);
+    box.appendChild(s2);
+    const s3 = el('div', 'wssec');
+    s3.appendChild(el('h3', null, 'سجل العمليات'));
+    const log = ensureLog();
+    if (!log.length) s3.appendChild(el('div', 'wsempty', 'مفيش عمليات تصدير لسه.'));
+    else {
+      const l2 = el('div', 'wslist');
+      log.slice(0, 20).forEach(e => {
+        const it = el('div', 'wsitem');
+        it.appendChild(el('span', 'nm', e.file + ' → ' + e.tpl + (e.ok ? '' : ' (فشل)')));
+        it.appendChild(el('span', 'mt', new Date(e.at).toLocaleString('ar-EG')));
+        it.appendChild(el('span', 'mt', (e.before ? Math.round(e.before / 1024) + ' → ' : '') + (e.after ? Math.round(e.after / 1024) + ' كيلو' : '')));
+        l2.appendChild(it);
+      });
+      s3.appendChild(l2);
+      const row3 = el('div', 'wsrow');
+      const csv = el('button', 'btn sm', 'نزّل السجل CSV');
+      csv.onclick = () => {
+        const head = 'الملف,القالب,النتيجة,قبل (بايت),بعد (بايت),التاريخ\n';
+        const body = log.map(e => [e.file, e.tpl, e.ok ? 'تم' : 'فشل', e.before || 0, e.after || 0, new Date(e.at).toISOString()].join(',')).join('\n');
+        const blob = new Blob(['\ufeff' + head + body], { type: 'text/csv;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = 'export-log.csv'; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      };
+      row3.appendChild(csv);
+      s3.appendChild(row3);
+    }
+    box.appendChild(s3);
+  }
+  function pick() {
+    if (running) return;
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.multiple = true;
+    inp.accept = 'video/*,audio/*,.mp4,.mov,.mkv,.webm,.m4v,.mp3,.wav,.m4a';
+    inp.style.display = 'none';
+    document.body.appendChild(inp);
+    inp.onchange = () => {
+      const files = Array.from(inp.files || []).slice(0, 20);
+      if (!files.length) return;
+      const t = tpl(cur);
+      files.forEach(f => jobs.push({ file: f, tpl: t, status: 'wait', pct: 0, cancel: false }));
+      render();
+      run();
+    };
+    inp.click();
+  }
+  async function encode(j) {
+    const t = j.tpl, f = j.file;
+    const isAud = /^audio\//.test(f.type) || /\.(mp3|wav|m4a|aac|ogg|flac|opus)$/i.test(f.name);
+    if (t.kind === 'video' && isAud) throw new Error('القالب ده للفيديو بس — الملف صوت');
+    const ext = isAud ? (f.name.match(/\.[^.]+$/) || ['.mp3'])[0] : '.mp4';
+    const inName = '/exin' + ext;
+    const outName = '/exout' + (t.kind === 'audio' ? '.wav' : '.mp4');
+    const buf = await f.arrayBuffer();
+    await ff.call('write', { path: inName, buf: buf }, [buf]);
+    let args;
+    if (t.kind === 'audio') {
+      args = ['-hide_banner', '-y', '-i', inName, '-vn', '-c:a', 'pcm_s16le', '-ar', '48000', '-ac', '2', outName];
+    } else {
+      const vf = (t.a.w && t.a.h)
+        ? 'scale=' + t.a.w + ':' + t.a.h + ':force_original_aspect_ratio=increase,crop=' + t.a.w + ':' + t.a.h
+        : "scale=w=-2:h='min(ih," + t.a.maxH + ")'";
+      args = ['-hide_banner', '-y', '-i', inName, '-vf', vf, '-c:v', 'libx264', '-crf', t.a.crf, '-preset', 'veryfast', '-c:a', 'aac', '-b:a', t.a.ab, '-movflags', '+faststart', outName];
+    }
+    ff.logs = [];
+    ff.onProgress = (p) => {
+      if (!p) return;
+      const dur = (j.meta && j.meta.duration) || 0;
+      let pct = 0;
+      if (dur && typeof p.time === 'number') pct = (p.time / 1e6) / dur * 100;
+      else if (typeof p.progress === 'number') pct = p.progress * 100;
+      j.pct = Math.max(0, Math.min(97, pct));
+    };
+    const r = await ff.call('exec', { args: args });
+    ff.onProgress = null;
+    if (r.ret !== 0) {
+      const lg = ff.logs.join('\n');
+      const line = (lg.match(/^.*(error|Error|Invalid|No such|Unable).*$/m) || [])[0] || ('كود ' + r.ret);
+      await ffClean([inName, outName]);
+      throw new Error(line.trim().slice(0, 160));
+    }
+    const out = await ff.call('read', { path: outName });
+    await ffClean([inName, outName]);
+    const nm = f.name.replace(/\.[^.]+$/, '') + '-' + t.id + (t.kind === 'audio' ? '.wav' : '.mp4');
+    return { blob: new Blob([out], { type: t.kind === 'audio' ? 'audio/wav' : 'video/mp4' }), name: nm };
+  }
+  async function run() {
+    if (running) return;
+    running = true;
+    stopAll = false;
+    for (const j of jobs) {
+      if (j.status !== 'wait') continue;
+      if (stopAll) break;
+      j.status = 'run'; j.pct = 0;
+      render();
+      const timer = setInterval(() => { if (j.status === 'run') render(); }, 700);
+      try {
+        await ensureFfmpeg((p) => { j.pct = Math.round(p * 0.3); });
+        j.meta = await probeMeta(j.file);
+        const qid = WS.qStart({ id: 'export', title: 'تصدير: ' + j.tpl.name }, j.file);
+        const out = await encode(j);
+        j.out = out; j.status = 'ok'; j.pct = 100;
+        WS.qEnd(qid, true, out.blob.size);
+        WS.addOutput(out.name, out.blob.size, 'تصدير: ' + j.tpl.name);
+        const log = ensureLog();
+        log.unshift({ at: Date.now(), file: j.file.name, tpl: j.tpl.name, ok: true, before: j.file.size, after: out.blob.size });
+        if (log.length > 200) log.pop();
+        WS.save();
+      } catch (e) {
+        j.status = 'err';
+        j.err = ((e && e.message) || String(e)).slice(0, 120);
+        const log = ensureLog();
+        log.unshift({ at: Date.now(), file: j.file.name, tpl: j.tpl.name, ok: false, before: j.file.size, after: 0 });
+        WS.save();
+      }
+      clearInterval(timer);
+      render();
+    }
+    running = false;
+    render();
+  }
+  return { render: render };
+})();
+
 /* ============================== التشغيل ============================== */
 let currentCat = 'all';
 const CATS = [{ k: 'all', t: 'الكل' }, { k: 'video', t: 'فيديو' }, { k: 'audio', t: 'صوت' }, { k: 'image', t: 'صور' }, { k: 'icons', t: 'أيقونات' }];
